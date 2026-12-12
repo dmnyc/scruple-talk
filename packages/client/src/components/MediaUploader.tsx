@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import type { NostrEvent } from '@scruple-talk/shared';
 import {
   BLOSSOM_SERVER_LIST_KIND,
@@ -13,7 +13,12 @@ import { useAuth } from '../state/AuthContext';
 import { useConfig } from '../state/ConfigContext';
 import { useRelay } from '../state/RelayContext';
 
+export interface MediaUploaderHandle {
+  uploadFiles: (files: FileList | File[]) => void;
+}
+
 interface MediaUploaderProps {
+  ref?: React.Ref<MediaUploaderHandle>;
   value: string;
   onChange: (value: string) => void;
   disabled?: boolean;
@@ -49,6 +54,7 @@ function fileKind(file: File): 'image' | 'video' | null {
 }
 
 export const MediaUploader: React.FC<MediaUploaderProps> = ({
+  ref,
   value,
   onChange,
   disabled = false,
@@ -269,6 +275,8 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({
     [signer, blossomUrl, maxBytes, startUpload],
   );
 
+  useImperativeHandle(ref, () => ({ uploadFiles }), [uploadFiles]);
+
   const removeAttachment = useCallback(
     (attachment: Attachment) => {
       if (attachment.status === 'uploading') {
@@ -336,7 +344,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({
             ? 'SIGN IN TO ATTACH MEDIA'
             : !blossomUrl
               ? 'MEDIA SERVER DISABLED'
-              : `DROP FILES HERE · IMAGE OR VIDEO · MAX ${maxLabel.toUpperCase()}`}
+              : `DROP FILES OR PASTE AN IMAGE · MAX ${maxLabel.toUpperCase()}`}
         </span>
       </div>
 
