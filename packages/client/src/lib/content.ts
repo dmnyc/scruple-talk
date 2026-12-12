@@ -8,6 +8,7 @@ export type InlineNode =
   | { type: 'code'; code: string }
   | { type: 'link'; url: string; label: string }
   | { type: 'image'; url: string; alt: string }
+  | { type: 'video'; url: string; alt: string }
   | {
       type: 'nostr_profile';
       raw: string;
@@ -27,9 +28,11 @@ export type ContentBlock =
   | { type: 'codeblock'; lang: string; code: string }
   | { type: 'blockquote'; blocks: ContentBlock[] }
   | { type: 'list'; ordered: boolean; items: InlineNode[][] }
-  | { type: 'image'; url: string; alt: string };
+  | { type: 'image'; url: string; alt: string }
+  | { type: 'video'; url: string; alt: string };
 
-const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|avif)$/i;
+const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|avif|svg|heic|heif)$/i;
+const VIDEO_EXT_RE = /\.(mp4|m4v|webm|ogv|mov|mkv)$/i;
 
 export function isSafeHttpLink(raw: string): boolean {
   try {
@@ -45,6 +48,16 @@ export function isImageUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw.trim());
     return IMAGE_EXT_RE.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+export function isVideoUrl(raw: string): boolean {
+  if (!isSafeHttpLink(raw)) return false;
+  try {
+    const parsed = new URL(raw.trim());
+    return VIDEO_EXT_RE.test(parsed.pathname);
   } catch {
     return false;
   }
@@ -132,6 +145,8 @@ export function parseInline(text: string): InlineNode[] {
       if (isSafeHttpLink(url)) {
         if (isImageUrl(url) && label === url) {
           nodes.push({ type: 'image', url, alt: '' });
+        } else if (isVideoUrl(url) && label === url) {
+          nodes.push({ type: 'video', url, alt: '' });
         } else {
           nodes.push({ type: 'link', url, label });
         }
@@ -153,6 +168,8 @@ export function parseInline(text: string): InlineNode[] {
       const { clean, trailing } = stripTrailingPunctuation(match[9]);
       if (isImageUrl(clean)) {
         nodes.push({ type: 'image', url: clean, alt: '' });
+      } else if (isVideoUrl(clean)) {
+        nodes.push({ type: 'video', url: clean, alt: '' });
       } else if (isSafeHttpLink(clean)) {
         nodes.push({ type: 'link', url: clean, label: clean });
       } else {
@@ -260,10 +277,15 @@ export function parseContent(rawContent: string): ContentBlock[] {
       continue;
     }
 
-    // Standalone image URL or markdown image on its own line
+    // Standalone image/video URL or markdown image on its own line
     const trimmed = line.trim();
     if (isImageUrl(trimmed)) {
       blocks.push({ type: 'image', url: trimmed, alt: '' });
+      i += 1;
+      continue;
+    }
+    if (isVideoUrl(trimmed)) {
+      blocks.push({ type: 'video', url: trimmed, alt: '' });
       i += 1;
       continue;
     }
@@ -284,7 +306,8 @@ export function parseContent(rawContent: string): ContentBlock[] {
       !/^>\s?/.test(lines[i]) &&
       !/^[-*]\s+/.test(lines[i]) &&
       !/^\d+\.\s+/.test(lines[i]) &&
-      !isImageUrl(lines[i].trim())
+      !isImageUrl(lines[i].trim()) &&
+      !isVideoUrl(lines[i].trim())
     ) {
       paraLines.push(lines[i]);
       i += 1;

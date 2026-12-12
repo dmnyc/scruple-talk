@@ -20,6 +20,10 @@ export interface PaymentRouterOptions {
   corsOrigin?: string;
   categories?: readonly ForumCategory[];
   profileRelays?: readonly string[];
+  /** Base URL (absolute or relative) of the Blossom media server, if enabled. */
+  blossomUrl?: string;
+  /** Maximum accepted Blossom upload size in bytes. */
+  blossomUploadMaxBytes?: number;
   invoiceRateLimit?: {
     maxRequests: number;
     windowMs: number;
@@ -171,6 +175,8 @@ export function createPaymentRouter(options: PaymentRouterOptions): HttpHandler 
     devSimulateEnabled,
     categories,
     profileRelays,
+    blossomUrl: options.blossomUrl ?? '',
+    blossomUploadMaxBytes: options.blossomUploadMaxBytes ?? 0,
   };
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {

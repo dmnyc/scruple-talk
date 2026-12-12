@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
 import WebSocket from 'ws';
@@ -302,6 +306,93 @@ describe('Scruple Talk Unified Server End-to-End', () => {
     const receivedIds = received.map((e) => e.id);
     expect(receivedIds).toContain(protectedTopic.id);
     expect(receivedIds).toContain(protectedReply.id);
+  });
+
+  it('serves a whitelisted Blossom media server and advertises it in config/NIP-11', async () => {
+    const adminSk = generateSecretKey();
+    const adminPk = getPublicKey(adminSk);
+    const adminNpub = pubkeyToNpub(adminPk);
+    const storageDir = mkdtempSync(join(tmpdir(), 'scruple-server-blossom-'));
+
+    try {
+      server = await createScrupleTalkServer({
+        host: '127.0.0.1',
+        port: 0,
+        dbPath: ':memory:',
+        startPoller: false,
+        env: {
+          NODE_ENV: 'test',
+          SCRUPLE_PAYMENT_BACKEND: 'mock',
+          ADMIN_NPUBS: adminNpub,
+          BLOSSOM_STORAGE_DIR: storageDir,
+        },
+      });
+
+      const cfgRes = await fetch(`${server.httpUrl}/api/config`);
+      const cfg = (await cfgRes.json()) as AppConfigResponse;
+      expect(cfg.blossomUrl).toBe('/media');
+      expect(cfg.blossomUploadMaxBytes).toBe(100 * 1024 * 1024);
+
+      const nip11Res = await fetch(`${server.httpUrl}/`, {
+        headers: { Accept: 'application/nostr+json' },
+      });
+      const nip11 = (await nip11Res.json()) as { blossom_url?: string };
+      expect(nip11.blossom_url).toBe(`${server.httpUrl}/media`);
+
+      const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const sha = createHash('sha256').update(bytes).digest('hex');
+      const auth = finalizeEvent(
+        {
+          kind: 24242,
+          created_at: Math.floor(Date.now() / 1000),
+          tags: [
+            ['t', 'upload'],
+            ['x', sha],
+            ['expiration', String(Math.floor(Date.now() / 1000) + 3600)],
+            ['server', '127.0.0.1'],
+          ],
+          content: 'Upload Blob',
+        },
+        adminSk,
+      );
+
+      const uploadRes = await fetch(`${server.httpUrl}/media/upload`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Nostr ${Buffer.from(JSON.stringify(auth)).toString('base64url')}`,
+          'Content-Type': 'image/png',
+          'Content-Length': String(bytes.length),
+          'X-SHA-256': sha,
+        },
+        body: bytes,
+      });
+      expect(uploadRes.status).toBe(201);
+      const descriptor = (await uploadRes.json()) as { url: string; sha256: string };
+      expect(descriptor.sha256).toBe(sha);
+      expect(descriptor.url).toBe(`${server.httpUrl}/media/${sha}.png`);
+
+      const mediaRes = await fetch(descriptor.url);
+      expect(mediaRes.status).toBe(200);
+      expect(mediaRes.headers.get('content-type')).toBe('image/png');
+      expect(new Uint8Array(await mediaRes.arrayBuffer())).toEqual(bytes);
+
+      const unauthRes = await fetch(`${server.httpUrl}/media/upload`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'image/png',
+          'Content-Length': String(bytes.length),
+          'X-SHA-256': sha,
+        },
+        body: bytes,
+      });
+      expect(unauthRes.status).toBe(401);
+    } finally {
+      if (server) {
+        await server.close();
+        server = null;
+      }
+      rmSync(storageDir, { recursive: true, force: true });
+    }
   });
 
   it('seeds ADMIN_NPUBS / WHITELIST_SEED_NPUBS at boot', async () => {

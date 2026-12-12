@@ -20,6 +20,14 @@ export interface AppConfigResponse {
   devSimulateEnabled: boolean;
   categories: ForumCategory[];
   profileRelays: string[];
+  /**
+   * Base URL of the Blossom media server (BUD-01/BUD-02), e.g.
+   * `https://talk.scruple.money/media` or the relative path `/media`.
+   * Empty string when the Blossom server is disabled.
+   */
+  blossomUrl: string;
+  /** Maximum accepted Blossom upload size in bytes (0 when disabled). */
+  blossomUploadMaxBytes: number;
 }
 
 export type InvoiceStatus = 'pending' | 'mempool' | 'confirmed';

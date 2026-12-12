@@ -46,6 +46,8 @@ export interface Nip11Document {
     restricted_writes: true;
   };
   payments_url?: string;
+  /** Non-standard extension: base URL of the companion Blossom media server. */
+  blossom_url?: string;
   fees: {
     admission: Nip11FeeEntry[];
   };
@@ -59,6 +61,8 @@ export interface Nip11Options {
   software?: string;
   version?: string;
   paymentsUrl?: string;
+  /** Base URL of the companion Blossom media server, advertised as `blossom_url`. */
+  blossomUrl?: string;
   admissionFeeGrains?: number;
   limits?: Partial<RelayLimits>;
   paths?: readonly string[];
@@ -104,6 +108,9 @@ export function buildNip11Document(options: Nip11Options = {}): Nip11Document {
   }
   if (options.paymentsUrl && options.paymentsUrl.trim().length > 0) {
     doc.payments_url = options.paymentsUrl.trim();
+  }
+  if (options.blossomUrl && options.blossomUrl.trim().length > 0) {
+    doc.blossom_url = options.blossomUrl.trim();
   }
 
   return doc;

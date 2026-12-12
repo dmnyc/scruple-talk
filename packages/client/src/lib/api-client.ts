@@ -43,6 +43,8 @@ export function getFallbackAppConfig(): AppConfigResponse {
     devSimulateEnabled: false,
     categories: [...DEFAULT_FORUM_CATEGORIES],
     profileRelays: [...DEFAULT_PROFILE_RELAYS],
+    blossomUrl: '/media',
+    blossomUploadMaxBytes: 100 * 1024 * 1024,
   };
 }
 

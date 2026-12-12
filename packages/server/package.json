@@ -13,6 +13,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@scruple-talk/blossom": "workspace:*",
     "@scruple-talk/payment": "workspace:*",
     "@scruple-talk/relay": "workspace:*",
     "@scruple-talk/shared": "workspace:*"

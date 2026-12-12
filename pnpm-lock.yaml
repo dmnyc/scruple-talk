@@ -198,6 +198,19 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1(@noble/hashes@2.0.1))(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(tsx@4.23.15))
 
+  packages/blossom:
+    dependencies:
+      '@scruple-talk/shared':
+        specifier: workspace:*
+        version: link:../shared
+      nostr-tools:
+        specifier: ^2.26.1
+        version: 2.26.1(typescript@7.0.2)
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
+
   packages/client:
     dependencies:
       '@fontsource-variable/jetbrains-mono':
@@ -278,6 +291,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@scruple-talk/blossom':
+        specifier: workspace:*
+        version: link:../blossom
       '@scruple-talk/payment':
         specifier: workspace:*
         version: link:../payment

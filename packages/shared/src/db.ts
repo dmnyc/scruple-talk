@@ -83,6 +83,19 @@ CREATE TABLE IF NOT EXISTS deleted_events (
   deletion_id   TEXT NOT NULL,
   deleted_at    INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS blossom_blobs (
+  sha256      TEXT PRIMARY KEY,
+  pubkey      TEXT NOT NULL,
+  mime_type   TEXT NOT NULL,
+  size        INTEGER NOT NULL,
+  extension   TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,
+  uploaded_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_blossom_blobs_pubkey_uploaded
+  ON blossom_blobs(pubkey, uploaded_at DESC);
 `;
 
 export function runMigrations(db: DatabaseSync): void {

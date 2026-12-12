@@ -5,7 +5,8 @@
 - **Whitelist-only Nostr relay (read & write):** Both `REQ` and `EVENT` require NIP-42 authentication (`kind: 22242`) from a whitelisted Nostr public key.
 - **0-Conf Mempool Admission (`5,000 grains`):** Sending at least **5,000 grains** (`0.00005 XSL` / `0.00005 ℈` — Scruple's exact `DUST_FLOOR`) to a unique BIP-350 Bech32m deposit address (`xsl1p…` / `txsl1p…` / `dxsl1p…`) immediately whitelists the bound `npub` upon clean mempool detection (refusing double-spent 0-conf transactions via Scruple `dsproofs`).
 - **NIP-70 Protected Events Only:** Every event published to the relay MUST contain the `["-"]` tag and be published directly by its authenticated author (`blocked: only protected events ("-" tag) are accepted`).
-- **Forum Client:** Styled faithfully after `scruple.money` (warm rag paper, Instrument Serif / Newsreader / JetBrains Mono / `℈` glyph, 0px architectural ledger rules), supporting **NIP-07** browser extensions and **NIP-46 `bunker://`** remote signers, NIP-7D topics (`kind: 11`), NIP-22 replies (`kind: 1111`), NIP-25 emoji reactions (`kind: 7`) with reactor avatars inside each reaction pill, NIP-09 deletions (`kind: 5`), safe inline images/markdown/code/mentions, external `kind: 0` profile hydration from public relays, per-author post-count badges beside every name, and user profile pages (`/u/<pubkey>`) listing each member's posts and the posts they reacted to.
+- **Forum Client:** Styled faithfully after `scruple.money` (warm rag paper, Instrument Serif / Newsreader / JetBrains Mono / `℈` glyph, 0px architectural ledger rules), supporting **NIP-07** browser extensions and **NIP-46 `bunker://`** remote signers, NIP-7D topics (`kind: 11`), NIP-22 replies (`kind: 1111`), NIP-25 emoji reactions (`kind: 7`) with reactor avatars inside each reaction pill, NIP-09 deletions (`kind: 5`), safe inline images/videos/markdown/code/mentions, external `kind: 0` profile hydration from public relays, per-author post-count badges beside every name, and user profile pages (`/u/<pubkey>`) listing each member's posts and the posts they reacted to.
+- **Blossom Media Server (`BUD-01` / `BUD-02` / `BUD-11` / `BUD-12`):** Whitelisted members can upload images and videos through the forum composer. Uploads are authorized with signed `kind: 24242` tokens, stored under `BLOSSOM_STORAGE_DIR`, served from `/media` with HTTP range support for video playback, and advertised to Nostr clients through the NIP-11 `blossom_url` extension and a `kind: 10063` Blossom server list event.
 
 ---
 
@@ -19,7 +20,8 @@ scruple-talk/
 │   ├── shared/     # Browser-safe Nostr schemas/builders, BIP-350 Bech32m codec, DTOs & Node SQLite migrations (@scruple-talk/shared/db)
 │   ├── payment/    # Scruple deposit address allocators (pool | cli-wallet | mock), chain backends (rpc | explorer | mock), mempool poller, /api/* HTTP router
 │   ├── relay/      # Exclusive NIP-42 + NIP-70 + NIP-11 + NIP-09 Nostr relay (ws) + SQLite event store
-│   ├── server/     # Unified HTTP + WebSocket entrypoint composing relay, payment API, NIP-11, and built SPA client
+│   ├── blossom/    # BUD-01/BUD-02/BUD-11/BUD-12 media server (signed uploads, range streaming, SQLite metadata)
+│   ├── server/     # Unified HTTP + WebSocket entrypoint composing relay, payment API, Blossom, NIP-11, and built SPA client
 │   └── client/     # Scruple Talk React + Vite forum client (scruple.money visual identity)
 └── docs/
     ├── architecture.md   # Full protocol, API, event model, and SQLite schema spec
@@ -51,6 +53,7 @@ Open **http://localhost:5173** in your browser:
 1. Sign in via a **NIP-07** browser extension (`window.nostr`) or a **NIP-46 `bunker://`** remote signer — or enter any `npub1…` directly in the Payment Gate.
 2. Generate a unique Bech32m deposit address (`dxsl1p…`).
 3. In dev mock mode (`SCRUPLE_PAYMENT_BACKEND=mock` and `ENABLE_DEV_PAYMENT_SIMULATOR=true`), click **Simulate 5,000 grains mempool tx** (or `POST /api/dev/simulate-payment`) to test instant 0-conf whitelisting and live forum unlock.
+4. Open the composer and use **+ ATTACH IMAGE / VIDEO** (or drag files onto it). Uploads go to the local Blossom server at `/media` and the returned URLs are inserted into your post.
 
 ---
 
@@ -100,12 +103,18 @@ Scruple uses post-quantum **SQIsign Round-3 L1** keys (which have no public-only
 
 ### 3. Build & Run Unified Production Server
 
-When `packages/client/dist` is built, `@scruple-talk/server` serves NIP-11 (`Accept: application/nostr+json`), the exclusive WebSocket relay (`/` and `/ws`), `/api/*`, and the static SPA client from a single process:
+When `packages/client/dist` is built, `@scruple-talk/server` serves NIP-11 (`Accept: application/nostr+json`), the exclusive WebSocket relay (`/` and `/ws`), `/api/*`, the Blossom media server (`/media/*`), and the static SPA client from a single process:
 
 ```bash
 pnpm build
-RELAY_PUBLIC_URL=wss://talk.scruple.money PORT=3001 pnpm start
+RELAY_PUBLIC_URL=wss://talk.scruple.money \
+PUBLIC_URL=https://talk.scruple.money \
+BLOSSOM_PUBLIC_URL=https://talk.scruple.money/media \
+BLOSSOM_STORAGE_DIR=/var/lib/scruple-talk/blossom \
+PORT=3001 pnpm start
 ```
+
+> **Media storage:** Blossom blobs are content-addressed by SHA-256 and stored under `BLOSSOM_STORAGE_DIR`. Back this directory up (or place it on durable storage). Reads are public so `<img>`/`<video>` tags can load media, while uploads require a whitelisted Nostr key. Video playback uses HTTP range requests.
 
 ---
 
@@ -128,6 +137,14 @@ See [`.env.example`](./.env.example) for the complete annotated list. Key variab
 | `SCRUPLE_POLL_INTERVAL_MS` | `5000` | Background mempool polling interval (ms) |
 | `WHITELIST_SEED_PUBKEYS` / `ADMIN_NPUBS` | `""` | Comma-separated `npub1…` or hex pubkeys pre-whitelisted at startup |
 | `PROFILE_RELAYS` | `purplepag.es,damus,nos.lol,nostr.band` | Comma-separated external relays for `kind: 0` profile hydration |
+| `BLOSSOM_ENABLED` | `true` | Enable the companion Blossom media server |
+| `BLOSSOM_PATH` | `/media` | URL path prefix for Blossom endpoints |
+| `BLOSSOM_STORAGE_DIR` | `./data/blossom` | On-disk blob storage directory |
+| `BLOSSOM_PUBLIC_URL` | `""` | Optional absolute public Blossom base URL (e.g. `https://talk.scruple.money/media`) |
+| `BLOSSOM_MAX_UPLOAD_BYTES` | `104857600` | Maximum image/video upload size (100 MiB) |
+| `BLOSSOM_ALLOWED_MIME_TYPES` | `image/,video/` | Comma-separated accepted MIME prefixes or exact types |
+| `BLOSSOM_REQUIRE_WHITELIST` | `true` | Gate uploads on the same 5,000-grain whitelist as the relay |
+| `BLOSSOM_ADMIN_PUBKEYS` | `""` | Optional comma-separated pubkeys allowed to delete any blob |
 
 ---
 

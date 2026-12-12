@@ -345,6 +345,7 @@ Designed for long-form, deeply readable technical conversation (leveraging `scru
     - Fenced code blocks: `--ink` dark surface, `--paper-lo` text, horizontal scroll, copy button.
     - Blockquotes / Quoted replies: `border-left: 3px solid var(--rust); background: var(--rust-soft); padding: 0.85rem 1.1rem;`.
     - **Inline Images**: Auto-detected image URLs rendered inside a sharp `1px solid var(--line-strong)` frame (`border-radius: 0`, `max-height: 520px`, `object-fit: contain`, `--paper-lo` backdrop), with caption link below and click-to-zoom modal.
+    - **Inline Videos**: Auto-detected video URLs (including Blossom `/media/<sha256>.mp4` descriptors) rendered in a sharp `1px solid var(--line-strong)` frame with native `controls`, `playsInline`, and `preload="metadata"`, plus a caption link fallback.
     - **Nostr Mentions / Link Chips**: Inline `nostr:npub1…` / `nostr:nevent1…` rendered as subtle bordered mono chips (`background: var(--rust-soft); border: 1px solid var(--rust-line); color: var(--rust-deep)`).
   - **Reactions & Action Footer** (`border-top: 1px solid var(--line); padding: 0.7rem 1.25rem`):
     - Sharp `0px` reaction pills (`[👍 4]`, `[🔥 2]`, `[℈ 3]`): `border: 1px solid var(--line); background: var(--paper); padding: 0.25rem 0.55rem; font-family: var(--mono); font-size: 0.72rem;`.
@@ -360,7 +361,8 @@ Designed for long-form, deeply readable technical conversation (leveraging `scru
   - Top segmented tab bar: `WRITE` | `PREVIEW` (active tab gets `inset 0 -3px 0 var(--rust)`), with a right-aligned compact markdown/media toolbar (`B`, `I`, `</>`, `""`, `IMG`, `☺`) in `--mono`.
   - If replying to a specific post, show a dismissible rust-tinted `Replying to @author (#3) ×` banner above the textarea.
   - `Newsreader` textarea (`min-height: 140px`, `--paper-hi`), clean focus border `--rust`.
-  - Footer row: Left shows olive/muted mono note `NIP-70 Protected (["-"]) · Markdown & image URLs supported`; Right shows solid `.btn` (`PUBLISH REPLY →`), displaying a crisp loading state while awaiting NIP-07 / `bunker://` signature.
+  - **Blossom Media Uploader**: dashed `1px` ledger drop zone below the textarea with `+ ATTACH IMAGE / VIDEO` mono action, drag-and-drop hint, per-file rust progress bars, sharp attachment thumbnails, `ATTACHED` olive badge, and `×` remove/cancel control. Uploading disables publish with `UPLOADING MEDIA…` state.
+  - Footer row: Left shows olive/muted mono note `NIP-70 Protected (["-"]) · Markdown & image/video URLs supported`; Right shows solid `.btn` (`PUBLISH REPLY →`), displaying a crisp loading state while awaiting NIP-07 / `bunker://` signature.
 
 ### 6.5 Auth + Payment Onboarding Gate (`/access` or Gated View)
 This is the signature centerpiece of Scruple Talk, directly modeled on `scruple.money`'s **2-column split + Stamped Genesis Receipt**:

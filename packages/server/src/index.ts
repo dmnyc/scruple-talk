@@ -11,6 +11,10 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  createBlossomModule,
+  type BlossomModule,
+} from '@scruple-talk/blossom';
+import {
   createPaymentModule,
   type CreatePaymentModuleOptions,
   type PaymentModule,
@@ -22,6 +26,7 @@ import {
 } from '@scruple-talk/relay';
 import {
   DEFAULT_MIN_PAYMENT_GRAINS_NUMBER,
+  normalizePubkey,
   normalizeRelayUrl,
   type HttpHandler,
 } from '@scruple-talk/shared';
@@ -60,6 +65,28 @@ function parseIntOrDefault(raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw.trim() === '') return fallback;
   const n = Number.parseInt(raw.trim(), 10);
   return Number.isSafeInteger(n) && n >= 0 ? n : fallback;
+}
+
+function parseBooleanFlag(raw: string | undefined): boolean | null {
+  if (raw === undefined) return null;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+  if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+  return null;
+}
+
+function normalizeBlossomMountPath(raw?: string): string {
+  const value = (raw ?? '/media').trim() || '/media';
+  const withSlash = value.startsWith('/') ? value : `/${value}`;
+  const trimmed = withSlash.replace(/\/+$/, '');
+  return trimmed === '' ? '/' : trimmed;
+}
+
+function normalizeBlossomPublicBase(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 }
 
 function defaultClientDistDir(): string {
@@ -280,6 +307,16 @@ export interface ScrupleTalkServerOptions {
   seedPubkeys?: string[];
   paymentOptions?: Omit<CreatePaymentModuleOptions, 'db'>;
   relayOptions?: Partial<Omit<RelayModuleConfig, 'db' | 'relayPublicUrl'>>;
+  blossomOptions?: {
+    enabled?: boolean;
+    mountPath?: string;
+    storageDir?: string;
+    publicBaseUrl?: string | null;
+    requireWhitelist?: boolean;
+    maxUploadBytes?: number;
+    allowedMimeTypes?: readonly string[];
+    adminPubkeys?: readonly string[];
+  };
 }
 
 export interface ScrupleTalkServerInstance {
@@ -287,6 +324,7 @@ export interface ScrupleTalkServerInstance {
   db: DatabaseSync;
   payment: PaymentModule;
   relay: RelayModule;
+  blossom: BlossomModule | null;
   host: string;
   port: number;
   httpUrl: string;
@@ -393,6 +431,70 @@ export async function createScrupleTalkServer(
     ]),
   );
 
+  const blossomEnabled =
+    options.blossomOptions?.enabled ?? (parseBooleanFlag(env.BLOSSOM_ENABLED) ?? true);
+  const blossomMountPath = normalizeBlossomMountPath(
+    options.blossomOptions?.mountPath ?? env.BLOSSOM_PATH,
+  );
+  const blossomStorageDir =
+    options.blossomOptions?.storageDir ??
+    (env.BLOSSOM_STORAGE_DIR?.trim() || './data/blossom');
+  const blossomMaxUploadBytes = Math.max(
+    1,
+    options.blossomOptions?.maxUploadBytes ??
+      parseIntOrDefault(env.BLOSSOM_MAX_UPLOAD_BYTES, 100 * 1024 * 1024),
+  );
+  const envBlossomMimeTypes = parseCommaList(env.BLOSSOM_ALLOWED_MIME_TYPES);
+  const blossomAllowedMimeTypes =
+    options.blossomOptions?.allowedMimeTypes ??
+    (envBlossomMimeTypes.length > 0 ? envBlossomMimeTypes : ['image/', 'video/']);
+  const blossomRequireWhitelist =
+    options.blossomOptions?.requireWhitelist ??
+    (parseBooleanFlag(env.BLOSSOM_REQUIRE_WHITELIST) ?? true);
+  const blossomAdminPubkeys = Array.from(
+    new Set(
+      [
+        ...(options.blossomOptions?.adminPubkeys ?? []),
+        ...parseCommaList(env.BLOSSOM_ADMIN_PUBKEYS),
+      ]
+        .map((pk) => normalizePubkey(pk))
+        .filter((pk): pk is string => Boolean(pk)),
+    ),
+  );
+  const blossomConfiguredBase = normalizeBlossomPublicBase(
+    options.blossomOptions?.publicBaseUrl ??
+      env.BLOSSOM_PUBLIC_URL?.trim() ??
+      '',
+  );
+
+  const blossomUrlForConfig = blossomEnabled
+    ? blossomConfiguredBase.length > 0
+      ? blossomConfiguredBase
+      : configuredPublicUrl
+        ? `${configuredPublicUrl}${blossomMountPath === '/' ? '' : blossomMountPath}`
+        : blossomMountPath
+    : '';
+
+  const blossomPublicBaseForServer = blossomEnabled
+    ? blossomConfiguredBase.length > 0
+      ? /^https?:\/\//i.test(blossomConfiguredBase)
+        ? blossomConfiguredBase
+        : configuredPublicUrl
+          ? `${configuredPublicUrl}${blossomConfiguredBase}`
+          : blossomConfiguredBase
+      : configuredPublicUrl
+        ? `${configuredPublicUrl}${blossomMountPath === '/' ? '' : blossomMountPath}`
+        : null
+    : null;
+
+  const blossomNip11Url = blossomEnabled
+    ? blossomConfiguredBase.length > 0
+      ? /^https?:\/\//i.test(blossomConfiguredBase)
+        ? blossomConfiguredBase
+        : `${configuredPublicUrl ?? httpUrl}${blossomConfiguredBase}`
+      : `${configuredPublicUrl ?? httpUrl}${blossomMountPath === '/' ? '' : blossomMountPath}`
+    : undefined;
+
   const payment = createPaymentModule({
     ...options.paymentOptions,
     db,
@@ -400,6 +502,8 @@ export async function createScrupleTalkServer(
     relayUrl: options.paymentOptions?.relayUrl ?? relayPublicUrl,
     requiredGrains,
     seedPubkeys,
+    blossomUrl: blossomUrlForConfig,
+    blossomUploadMaxBytes: blossomEnabled ? blossomMaxUploadBytes : 0,
   });
 
   const authWindowSeconds =
@@ -420,10 +524,25 @@ export async function createScrupleTalkServer(
       pubkey: env.RELAY_PUBKEY?.trim() || undefined,
       contact: env.RELAY_CONTACT?.trim() || undefined,
       paymentsUrl: env.PAYMENTS_URL?.trim() || `${configuredPublicUrl ?? httpUrl}/#pay`,
+      blossomUrl: blossomNip11Url,
       admissionFeeGrains: requiredGrains,
       ...options.relayOptions?.nip11,
     },
   });
+
+  const blossom: BlossomModule | null = blossomEnabled
+    ? createBlossomModule({
+        db,
+        whitelistStore: payment.store,
+        storageDir: blossomStorageDir,
+        mountPath: blossomMountPath,
+        publicBaseUrl: blossomPublicBaseForServer,
+        requireWhitelist: blossomRequireWhitelist,
+        maxUploadBytes: blossomMaxUploadBytes,
+        allowedMimeTypes: blossomAllowedMimeTypes,
+        adminPubkeys: blossomAdminPubkeys,
+      })
+    : null;
 
   const staticHandler = createStaticSpaHandler(clientDistDir, {
     publicUrl: configuredPublicUrl,
@@ -439,7 +558,11 @@ export async function createScrupleTalkServer(
     if (await payment.router(req, res)) {
       return;
     }
-    // (c) Built SPA client static files + history fallback
+    // (c) Blossom media server (BUD-01/BUD-02/BUD-11/BUD-12)
+    if (blossom && (await blossom.handler(req, res))) {
+      return;
+    }
+    // (d) Built SPA client static files + history fallback
     await staticHandler(req, res);
   };
 
@@ -453,6 +576,7 @@ export async function createScrupleTalkServer(
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
+    blossom?.close();
     payment.stop();
     await relay.close();
     await new Promise<void>((resolveClose, rejectClose) => {
@@ -468,6 +592,7 @@ export async function createScrupleTalkServer(
     db,
     payment,
     relay,
+    blossom,
     host,
     port: boundPort,
     httpUrl,
@@ -515,7 +640,7 @@ export async function startServer(
   process.once('SIGTERM', () => shutdown('SIGTERM'));
 
   console.log(
-    `[scruple-talk] Listening on ${instance.httpUrl} | Relay: ${instance.relayUrl} | Backend: ${instance.payment.backend.mode} (${instance.payment.backend.network}) | Whitelisted: ${instance.payment.store.count()}`,
+    `[scruple-talk] Listening on ${instance.httpUrl} | Relay: ${instance.relayUrl} | Backend: ${instance.payment.backend.mode} (${instance.payment.backend.network}) | Blossom: ${instance.blossom ? instance.blossom.mountPath : 'disabled'} | Whitelisted: ${instance.payment.store.count()}`,
   );
 
   return instance;

@@ -81,6 +81,10 @@ export interface CreatePaymentModuleOptions {
   corsOrigin?: string;
   categories?: readonly ForumCategory[];
   profileRelays?: readonly string[];
+  /** Base URL (absolute or relative) of the Blossom media server, if enabled. */
+  blossomUrl?: string;
+  /** Maximum accepted Blossom upload size in bytes. */
+  blossomUploadMaxBytes?: number;
   network?: ScrupleNetwork;
   backendMode?: PaymentBackendMode;
   backend?: PaymentBackend;
@@ -217,6 +221,8 @@ export function createPaymentModule(options: CreatePaymentModuleOptions): Paymen
     corsOrigin,
     categories: options.categories ?? DEFAULT_FORUM_CATEGORIES,
     profileRelays,
+    blossomUrl: options.blossomUrl,
+    blossomUploadMaxBytes: options.blossomUploadMaxBytes,
     invoiceRateLimit: options.invoiceRateLimit,
   });
 

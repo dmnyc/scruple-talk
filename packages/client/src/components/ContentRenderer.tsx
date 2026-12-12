@@ -76,6 +76,43 @@ const InlineImage: React.FC<{
   );
 };
 
+const InlineVideo: React.FC<{ url: string; alt?: string }> = ({ url, alt }) => {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <a href={url} target="_blank" rel="noopener noreferrer nofollow" className="content-link">
+        {alt || url}
+      </a>
+    );
+  }
+
+  return (
+    <figure className="inline-video-figure">
+      <video
+        className="inline-video"
+        src={url}
+        controls
+        playsInline
+        preload="metadata"
+        onError={() => setFailed(true)}
+      >
+        {alt || 'Forum video attachment'}
+      </video>
+      <figcaption className="inline-image-caption">
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          className="content-link"
+        >
+          {alt || url}
+        </a>
+      </figcaption>
+    </figure>
+  );
+};
+
 const CodeBlockView: React.FC<{ lang: string; code: string }> = ({ lang, code }) => {
   const [copied, setCopied] = useState(false);
 
@@ -158,6 +195,8 @@ function renderInlineNodes(
         );
       case 'image':
         return <InlineImage key={key} url={node.url} alt={node.alt} onImageClick={onImageClick} />;
+      case 'video':
+        return <InlineVideo key={key} url={node.url} alt={node.alt} />;
       case 'nostr_profile':
         return <NostrProfileChip key={key} pubkey={node.pubkey} bech32={node.bech32} />;
       case 'nostr_event': {
@@ -236,6 +275,8 @@ function renderBlocks(
         );
       case 'image':
         return <InlineImage key={key} url={block.url} alt={block.alt} onImageClick={onImageClick} />;
+      case 'video':
+        return <InlineVideo key={key} url={block.url} alt={block.alt} />;
       default:
         return null;
     }

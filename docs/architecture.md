@@ -35,7 +35,9 @@ flowchart LR
     Poller["Scruple Mempool Poller"]
     NIP11["NIP-11 Document Handler"]
     Relay["Exclusive Nostr Relay (WS / + /ws)"]
-    DB[("SQLite WAL (node:sqlite)\nwhitelist | invoices | events | event_tags | deleted_events")]
+    Blossom["Blossom Media Server (BUD-01/BUD-02/BUD-11/BUD-12)\n/media/*"]
+    DB[("SQLite WAL (node:sqlite)\nwhitelist | invoices | events | event_tags | deleted_events | blossom_blobs")]
+    BlobStore[("Blob Storage\nBLOSSOM_STORAGE_DIR")]
   end
 
   subgraph External["External Infrastructure"]
@@ -48,25 +50,29 @@ flowchart LR
   UI --> Signer
   Signer -.->|NIP-46| Bunker
   UI -->|/api/*| HTTP
+  UI -->|PUT /media/upload| HTTP
   RC <-->|WS + NIP-42 AUTH| HTTP
   PP <-->|REQ kind:0| PubRelays
 
   HTTP --> API
   HTTP --> NIP11
   HTTP -->|Upgrade: websocket| Relay
+  HTTP --> Blossom
   API --> DB
   API --> Alloc
   API --> Chain
   Poller --> Chain
   Poller --> DB
   Relay --> DB
+  Blossom --> DB
+  Blossom --> BlobStore
 ```
 
 ---
 
 ## 2. Monorepo Layout & Package Boundaries
 
-The repository uses a 5-package pnpm monorepo where `packages/payment` and `packages/relay` have **zero compile-time dependency on each other** — they communicate through shared contracts in `packages/shared` and the shared SQLite database, and are wired together in the minimal `packages/server` entrypoint.
+The repository uses a 6-package pnpm monorepo where `packages/payment`, `packages/relay`, and `packages/blossom` have **zero compile-time dependency on each other** — they communicate through shared contracts in `packages/shared` and the shared SQLite database, and are wired together in the minimal `packages/server` entrypoint.
 
 ```text
 scruple-talk/
@@ -128,11 +134,22 @@ scruple-talk/
     │   └── tests/
     │       └── relay.test.ts         # Comprehensive WS protocol tests (NIP-42, NIP-70, NIP-09, NIP-11)
     │
-    ├── server/                       # Thin (~60 LOC) composition entrypoint wiring relay + payment + static UI
+    ├── blossom/                      # BUD-01/BUD-02/BUD-11/BUD-12 Blossom media server (images & videos)
+    │   ├── package.json
+    │   ├── tsconfig.json
+    │   ├── src/
+    │   │   ├── index.ts              # createBlossomModule factory
+    │   │   ├── auth.ts               # BUD-11 kind 24242 authorization verification
+    │   │   ├── store.ts              # SHA-256 content-addressed filesystem store + SQLite metadata
+    │   │   └── server.ts             # /upload, /<sha256>, /list/<pubkey>, DELETE, HEAD, range streaming
+    │   └── tests/
+    │       └── blossom.test.ts       # Upload/auth/range/delete/list integration tests
+    │
+    ├── server/                       # Thin (~60 LOC) composition entrypoint wiring relay + payment + blossom + static UI
     │   ├── package.json
     │   ├── tsconfig.json
     │   └── src/
-    │       └── index.ts              # Boots SQLite, seed whitelist, payment poller, HTTP + WS server
+    │       └── index.ts              # Boots SQLite, seed whitelist, payment poller, Blossom, HTTP + WS server
     │
     └── client/                       # React + Vite + TypeScript forum web app
         ├── package.json
@@ -163,8 +180,9 @@ scruple-talk/
 | `@scruple-talk/shared` | `packages/shared/**` | `nostr-tools` |
 | `@scruple-talk/payment` | `packages/payment/**` | `@scruple-talk/shared` |
 | `@scruple-talk/relay` | `packages/relay/**` | `@scruple-talk/shared`, `nostr-tools`, `ws` |
+| `@scruple-talk/blossom` | `packages/blossom/**` | `@scruple-talk/shared`, `nostr-tools` |
 | `@scruple-talk/client` | `packages/client/**` | `@scruple-talk/shared`, `nostr-tools`, `react`, `vite` |
-| `@scruple-talk/server` | `packages/server/**` | `@scruple-talk/shared`, `@scruple-talk/payment`, `@scruple-talk/relay` |
+| `@scruple-talk/server` | `packages/server/**` | `@scruple-talk/shared`, `@scruple-talk/payment`, `@scruple-talk/relay`, `@scruple-talk/blossom` |
 
 ---
 
@@ -333,6 +351,7 @@ Served on `GET /` (and `GET /ws`) when request header `Accept` includes `applica
     "restricted_writes": true
   },
   "payments_url": "<public-web-origin>/#pay",
+  "blossom_url": "<public-web-origin>/media",
   "fees": {
     "admission": [
       {
@@ -470,6 +489,42 @@ Uses NIP-22 uppercase tags (`E`, `K`, `P`) for the **Topic Root** and lowercase 
 | Topic Thread (`/t/:id`) | `thread-<id>` | `[{ ids: [id], kinds: [11] }, { kinds: [1111], "#E": [id], limit: 500 }, { kinds: [7], "#E": [id], limit: 500 }, { kinds: [5], "#e": [id], limit: 100 }]` |
 
 *(When a `kind: 5` event arrives live over an open subscription, the client removes any referenced `e` IDs authored by the same `pubkey` from local UI state.)*
+
+### 4.4 Blossom Media Attachments (`BUD-01` / `BUD-02` / `BUD-11` / `BUD-12`)
+
+Scruple Talk ships a companion [Blossom](https://github.com/hzrd149/blossom) media server for images and videos. It is mounted at `/media` by default (`BLOSSOM_PATH`) and its public base URL is advertised through:
+
+- `GET /api/config` -> `blossomUrl` and `blossomUploadMaxBytes`
+- NIP-11 -> non-standard `blossom_url` field
+- A `kind: 10063` Blossom server list event published by the client after the first successful upload (preserving any servers already listed by the member)
+
+#### 4.4.1 Endpoint Contract
+
+| Endpoint | Method(s) | Authorization | Behavior |
+|---|---|---|---|
+| `/media` | `GET`, `HEAD`, `OPTIONS` | none | Server feature document (`max_upload_bytes`, allowed MIME types, whitelist requirement) |
+| `/media/upload` | `PUT` | BUD-11 `kind: 24242`, `t=upload`, matching `x` tag, whitelisted pubkey | Store exact bytes; respond `201 Created` with a BUD-02 descriptor (or `200 OK` if the blob already exists) |
+| `/media/upload` | `HEAD` | BUD-11 `t=upload`, matching `x` tag, whitelisted pubkey | BUD-06 upload preflight using `X-SHA-256`, `X-Content-Type`, `X-Content-Length` |
+| `/media/<sha256>[.<ext>]` | `GET`, `HEAD` | public (optional valid `t=get` token) | Serve the blob with its stored MIME type, `Accept-Ranges: bytes`, immutable caching, ETag, and single-range `206` responses for video scrubbing |
+| `/media/<sha256>` | `DELETE` | BUD-11 `t=delete`, matching `x` tag | Delete the blob when the authenticated pubkey is the original uploader (or a configured admin) |
+| `/media/list/<pubkey>` | `GET` | optional valid `t=list` token | Return BUD-02 descriptors sorted newest-first with `cursor`/`limit` pagination |
+
+- All Blossom responses set `Access-Control-Allow-Origin: *` and expose `Allow`, `X-Reason`, `Content-Length`, `Content-Range`, `Accept-Ranges`, and `ETag`.
+- Uploads enforce `BLOSSOM_MAX_UPLOAD_BYTES` (default 100 MiB), an `image/*` or `video/*` allowlist (`BLOSSOM_ALLOWED_MIME_TYPES`), a matching lowercase hex SHA-256, and the same paid whitelist as the relay (`BLOSSOM_REQUIRE_WHITELIST=true`). Rejections include an `X-Reason` diagnostic header.
+- Blob retrieval is intentionally public so HTML `<img>` and `<video>` elements can load media without attaching an `Authorization` header; the relay remains the read gate for forum *text*, while media URLs are content-addressed and unguessable.
+
+#### 4.4.2 Storage & Database
+
+- Blob bytes are written to `BLOSSOM_STORAGE_DIR` under a two-character SHA-256 shard directory, never derived from client-supplied paths. Uploads are streamed to a temporary file, hashed while streaming, then atomically renamed into place.
+- Metadata is stored in the shared SQLite database table `blossom_blobs` (see §7), including the original uploader pubkey, MIME type, size, extension, and timestamps.
+- Deleting a blob removes both the SQLite row and the file. Re-uploading identical bytes returns the existing descriptor without duplicating storage.
+
+#### 4.4.3 Client Upload UX
+
+- `MediaUploader` in the forum composer (`NewTopicModal` and `TopicPage` reply composer) provides a file picker, drag-and-drop, per-file progress, cancel/remove controls, and client-side size/type validation.
+- The client computes the SHA-256 in the browser, signs a BUD-11 `kind: 24242` token (`t=upload`, `x=<sha256>`, `expiration`, `server=<hostname>`), and sends the file via `XMLHttpRequest` so upload progress can be rendered.
+- Successful uploads insert the descriptor URL into the post content. The safe content renderer detects image extensions (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`) and video extensions (`.mp4`, `.m4v`, `.webm`, `.ogv`, `.mov`, `.mkv`) and renders inline `<img>` or `<video controls playsInline>` elements. Video playback uses the server's range support.
+- The composer disables publishing while uploads are in flight so a post cannot reference a blob that has not finished storing.
 
 ---
 
@@ -915,6 +970,19 @@ CREATE TABLE IF NOT EXISTS deleted_events (
   deletion_id   TEXT NOT NULL,
   deleted_at    INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS blossom_blobs (
+  sha256      TEXT PRIMARY KEY,          -- lowercase hex SHA-256 of the exact uploaded bytes
+  pubkey      TEXT NOT NULL,             -- original uploader (64-char hex)
+  mime_type   TEXT NOT NULL,             -- image/* or video/* MIME type
+  size        INTEGER NOT NULL,          -- blob size in bytes
+  extension   TEXT NOT NULL,             -- extension used in BUD-02 descriptor URLs
+  created_at  INTEGER NOT NULL,
+  uploaded_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_blossom_blobs_pubkey_uploaded
+  ON blossom_blobs(pubkey, uploaded_at DESC);
 ```
 
 > **Case-Sensitivity Note:** `event_tags.tag_name` uses `COLLATE BINARY` explicitly so NIP-22 uppercase root tags (`E`, `K`, `P`) and lowercase parent tags (`e`, `k`, `p`) are strictly distinct in SQL queries.
@@ -945,7 +1013,7 @@ export interface NostrSigner {
    - Uses `parseBunkerInput(uri)` + `BunkerSigner.fromBunker(clientSecretKey, pointer, { pool })` from `nostr-tools/nip46`.
    - Generates a client ephemeral secret key (`generateSecretKey()`) and stores `{ mode: 'nip46', bunkerUri, clientSecretKeyHex }` in `sessionStorage` (or `localStorage` if "Remember session" is checked; wiped on Logout).
    - Calls `await bunker.connect()`, then `await bunker.getPublicKey()`.
-   - Signs **both** NIP-42 `kind: 22242` AUTH events and all forum events (`11`, `1111`, `7`, `5`) via `bunker.signEvent(template)`.
+   - Signs NIP-42 `kind: 22242` AUTH events, all forum events (`11`, `1111`, `7`, `5`), and BUD-11 `kind: 24242` Blossom authorization tokens via `bunker.signEvent(template)`.
    - Handles `onauth` URL challenges and shows an inline "Approve in your remote signer…" indicator with a 60s timeout.
 
 ### 8.2 Access States & Onboarding UX
@@ -964,7 +1032,7 @@ The client explicitly models four UI states:
    - In dev/mock mode (`config.devSimulateEnabled === true`), shows a clearly labeled **Dev Mode: Simulate 5,000 Grain Mempool Payment** button calling `POST /api/dev/simulate-payment`.
    - As soon as `whitelisted === true` is detected, immediately calls `relayClient.retrySubscriptions()` and transitions directly into the Forum without requiring page reload!
 4. **Authenticated — Whitelisted (`full forum access`):**
-   - Full access to Forum Index, Category Topic Lists, Topic Thread Views, New Topic Composer, Reply/Quote Composer, Emoji Reactions, Author Post Deletion, and Profile Badges.
+   - Full access to Forum Index, Category Topic Lists, Topic Thread Views, New Topic Composer, Reply/Quote Composer, Blossom image/video uploads, Emoji Reactions, Author Post Deletion, and Profile Badges.
 
 ### 8.3 External Profile Hydration (`src/lib/profile-pool.ts`)
 
@@ -985,12 +1053,21 @@ All user-authored `content` is rendered safely to React elements (**zero `danger
 - **Markdown:** Headings (rendered as `h3`/`h4`), **bold**, *italic*, ~~strikethrough~~, bullet/numbered lists, blockquotes (`>`), inline code, and fenced code blocks (```` ```lang ... ``` ```` with copy button).
 - **Safe URLs:** Strict allowlist `http:` / `https:` only (rejects `javascript:`, `data:`, etc.). Clickable external links use `target="_blank" rel="noopener noreferrer nofollow"`.
 - **Inline Image Auto-Detection:** URLs ending in `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif` (ignoring query strings) render inline `<img loading="lazy" referrerPolicy="no-referrer" />` with max dimensions, click-to-zoom modal, and graceful link fallback on load error.
+- **Inline Video Auto-Detection:** URLs ending in `.mp4`, `.m4v`, `.webm`, `.ogv`, `.mov`, `.mkv` render inline `<video controls playsInline preload="metadata">` elements with a graceful link fallback, including Blossom descriptor URLs like `/media/<sha256>.mp4`.
 - **Nostr Mentions (`NIP-19`/`NIP-21`):**
   - `nostr:npub1...` / `nostr:nprofile1...` -> hydrated `@DisplayName` pill.
   - `nostr:note1...` / `nostr:nevent1...` -> inline reference/quote card (hydrates content if present in thread store).
 - **Emoji Reactions & Picker:**
   - Curated Unicode emoji picker popover (Quick bar + categorized tabs: Popular, Finance/Gold, Faces, Objects, Symbols).
   - Clicking an emoji publishes `kind: 7` (with `["-"]`); clicking your own active reaction publishes `kind: 5` deletion (with `["-"]`) to toggle it off.
+
+### 8.5 Blossom Media Upload Client (`src/lib/blossom-client.ts` + `src/components/MediaUploader.tsx`)
+
+- **Base URL resolution:** `config.blossomUrl` may be absolute (`https://talk.scruple.money/media`) or relative (`/media`); relative URLs resolve against the current web origin, and the Vite dev server proxies `/media` to the unified server.
+- **Authorization:** The client computes SHA-256 with Web Crypto, builds a `kind: 24242` template (`t=upload`, `x=<sha256>`, `expiration=now+3600`, `server=<hostname>`), signs it through the active NIP-07/NIP-46 signer, and sends it as `Authorization: Nostr <base64url>`.
+- **Upload transport:** `XMLHttpRequest` is used instead of `fetch` so per-file upload progress, cancellation, and `X-Reason` error diagnostics can be surfaced. The server response is parsed as a BUD-02 descriptor.
+- **Composer integration:** `MediaUploader` is embedded in `PostComposer` (used by both the new-topic modal and reply composer), supports file picker, drag-and-drop, multiple files, image/video type checks, client-side max-size checks, attachment previews, removal (which strips the inserted URL from the post text), and disables publish while uploads are in flight.
+- **Discovery:** After a successful upload, the client best-effort publishes a protected `kind: 10063` event listing the Scruple Talk Blossom server plus any servers already present in the member's existing list. This is deduplicated per session with `sessionStorage`.
 
 ---
 
@@ -1026,6 +1103,14 @@ All user-authored `content` is rendered safely to React elements (**zero `danger
 | `WHITELIST_SEED_PUBKEYS` | `""` | Comma-separated `npub` or hex pubkeys pre-whitelisted at startup |
 | `CORS_ORIGIN` | `*` | Allowed CORS origin for `/api/*` |
 | `PROFILE_RELAYS` | `wss://purplepag.es,wss://relay.damus.io,wss://nos.lol,wss://relay.nostr.band` | Comma-separated external relays for `kind: 0` hydration |
+| `BLOSSOM_ENABLED` | `true` | Enable the companion Blossom media server |
+| `BLOSSOM_PATH` | `/media` | URL path prefix for Blossom endpoints |
+| `BLOSSOM_STORAGE_DIR` | `./data/blossom` | On-disk blob storage directory |
+| `BLOSSOM_PUBLIC_URL` | `""` | Optional absolute public Blossom base URL (e.g. `https://talk.scruple.money/media`) |
+| `BLOSSOM_MAX_UPLOAD_BYTES` | `104857600` | Maximum image/video upload size in bytes (100 MiB) |
+| `BLOSSOM_ALLOWED_MIME_TYPES` | `image/,video/` | Comma-separated accepted MIME prefixes or exact types |
+| `BLOSSOM_REQUIRE_WHITELIST` | `true` | Gate uploads on the paid relay whitelist |
+| `BLOSSOM_ADMIN_PUBKEYS` | `""` | Optional comma-separated pubkeys allowed to delete any blob |
 
 ---
 
@@ -1052,4 +1137,10 @@ The test suite validates these exact scenarios:
    - `GET /` with `Accept: application/nostr+json` returns valid NIP-11 JSON advertising `auth_required: true`, `payment_required: true`, `fees.admission: [{ amount: 5000, unit: "grains" }]`, and `supported_nips: [1, 9, 11, 22, 25, 42, 70]`.
 5. **Client End-to-End Flow:**
    - NIP-07 (`window.nostr`) and NIP-46 (`bunker://`) login both sign NIP-42 `22242` AUTH events and protected forum events.
-   - Unwhitelisted user sees Payment Gate -> simulated 5,000-grain payment -> forum auto-unlocks -> create topic (`kind: 11`), post reply & quote-reply (`kind: 1111`), react/un-react (`kind: 7` / `kind: 5`), render markdown/code/images/links/mentions, and display hydrated external `kind: 0` profiles with identicon fallback.
+   - Unwhitelisted user sees Payment Gate -> simulated 5,000-grain payment -> forum auto-unlocks -> create topic (`kind: 11`), post reply & quote-reply (`kind: 1111`), react/un-react (`kind: 7` / `kind: 5`), render markdown/code/images/videos/links/mentions, and display hydrated external `kind: 0` profiles with identicon fallback.
+6. **Blossom Media Server (BUD-01/BUD-02/BUD-11/BUD-12):**
+   - `OPTIONS /media/upload` advertises `PUT, HEAD, OPTIONS` with `Access-Control-Allow-Origin: *`.
+   - Uploads without a valid `kind: 24242` token return `401`; authenticated non-whitelisted uploads return `403 restricted:`.
+   - A whitelisted member uploads an image/video with a matching `x` tag -> `201 Created` descriptor; `GET /media/<sha256>.<ext>` returns the exact bytes with the stored MIME type; `HEAD` returns matching metadata; `Range: bytes=0-3` returns `206 Partial Content`; oversized uploads return `413`; mismatched `X-SHA-256` returns `409`.
+   - The original uploader can `DELETE` their blob; a different pubkey receives `403`; `GET /media/list/<pubkey>` returns descriptors.
+   - `/api/config` exposes `blossomUrl`/`blossomUploadMaxBytes`, NIP-11 exposes `blossom_url`, and the client uploads media, inserts the URL, and renders inline `<img>`/`<video>`.

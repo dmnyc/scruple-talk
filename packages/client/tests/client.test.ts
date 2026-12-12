@@ -17,8 +17,17 @@ import {
   extractReferencedPubkeys,
   isImageUrl,
   isSafeHttpLink,
+  isVideoUrl,
   parseContent,
 } from '../src/lib/content';
+import {
+  base64UrlEncodeUtf8,
+  blossomServersFromEvent,
+  buildBlossomAuthTemplate,
+  buildBlossomServerListTemplate,
+  computeSha256Hex,
+  resolveBlossomBaseUrl,
+} from '../src/lib/blossom-client';
 import { ContentRenderer } from '../src/components/ContentRenderer';
 import {
   generateAvatarModel,
@@ -142,6 +151,27 @@ describe('Safe content parser & React renderer (zero dangerouslySetInnerHTML)', 
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
     expect(html).toContain('click me');
     expect(html).toContain('bad');
+  });
+
+  it('detects and renders Blossom-hosted videos as native video elements', () => {
+    expect(isVideoUrl('https://talk.scruple.money/media/abc.mp4')).toBe(true);
+    expect(isVideoUrl('https://cdn.example.com/clip.webm?t=1')).toBe(true);
+    expect(isVideoUrl('https://cdn.example.com/still.png')).toBe(false);
+    expect(isVideoUrl('javascript:alert(1)')).toBe(false);
+
+    const content = [
+      'Watch this clip:',
+      '',
+      'https://talk.scruple.money/media/abc.mp4',
+    ].join('\n');
+    const blocks = parseContent(content);
+    expect(blocks.some((block) => block.type === 'video')).toBe(true);
+
+    const html = renderToStaticMarkup(React.createElement(ContentRenderer, { content }));
+    expect(html).toContain('<video');
+    expect(html).toContain('src="https://talk.scruple.money/media/abc.mp4"');
+    expect(html).toContain('controls');
+    expect(html).toContain('playsInline');
   });
 
   it('parses nostr:npub1, nostr:nprofile1, and nostr:nevent1 mentions and hydrates profile names', () => {
@@ -507,5 +537,72 @@ describe('Reaction pills with reactor avatars & profile routes', () => {
     expect(counts.get(alice)).toBe(3); // 2 topics + 1 reply
     expect(counts.get(bob)).toBe(3); // 1 topic + 2 replies
     expect(counts.size).toBe(2);
+  });
+});
+
+describe('Blossom client helpers (BUD-02/BUD-03/BUD-11)', () => {
+  it('builds signed upload authorization templates with scoped tags', () => {
+    const template = buildBlossomAuthTemplate({
+      verb: 'upload',
+      sha256: 'A'.repeat(64),
+      serverHostname: 'Talk.Scruple.Money',
+      createdAt: 1_750_000_000,
+      expiresInSeconds: 3600,
+    });
+
+    expect(template.kind).toBe(24242);
+    expect(template.created_at).toBe(1_750_000_000);
+    expect(template.tags).toEqual(
+      expect.arrayContaining([
+        ['t', 'upload'],
+        ['x', 'a'.repeat(64)],
+        ['expiration', '1750003600'],
+        ['server', 'talk.scruple.money'],
+      ]),
+    );
+    expect(template.content).toContain('Upload');
+  });
+
+  it('base64url-encodes authorization tokens without padding', () => {
+    const encoded = base64UrlEncodeUtf8('{"hello":"world"}');
+    expect(encoded).not.toMatch(/[+/=]/);
+    expect(Buffer.from(encoded, 'base64url').toString('utf8')).toBe('{"hello":"world"}');
+  });
+
+  it('resolves relative Blossom URLs against the web origin', () => {
+    const resolved = resolveBlossomBaseUrl('/media');
+    expect(resolved.startsWith('http')).toBe(true);
+    expect(resolved.endsWith('/media')).toBe(true);
+  });
+
+  it('computes lowercase hex SHA-256 for uploads', async () => {
+    const digest = await computeSha256Hex(new Blob(['abc']));
+    expect(digest).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  });
+
+  it('builds a kind: 10063 Blossom server list without dropping existing servers', () => {
+    const template = buildBlossomServerListTemplate({
+      blossomUrl: 'https://talk.scruple.money/media',
+      existingServers: ['https://cdn.example.com'],
+      createdAt: 1_750_000_000,
+    });
+    expect(template.kind).toBe(10063);
+    expect(template.tags).toEqual(
+      expect.arrayContaining([
+        ['server', 'https://talk.scruple.money/media'],
+        ['server', 'https://cdn.example.com'],
+      ]),
+    );
+
+    const event = {
+      ...template,
+      id: '1'.repeat(64),
+      pubkey: '2'.repeat(64),
+      sig: '3'.repeat(128),
+    } as NostrEvent;
+    expect(blossomServersFromEvent(event)).toEqual([
+      'https://talk.scruple.money/media',
+      'https://cdn.example.com',
+    ]);
   });
 });

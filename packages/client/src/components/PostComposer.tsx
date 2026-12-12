@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { ContentRenderer } from './ContentRenderer';
 import { EmojiPicker } from './EmojiPicker';
+import { MediaUploader } from './MediaUploader';
 
 interface PostComposerProps {
   value: string;
@@ -31,6 +32,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
 }) => {
   const [tab, setTab] = useState<'write' | 'preview'>('write');
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [mediaUploading, setMediaUploading] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const insertAround = (before: string, after: string, fallback: string) => {
@@ -53,7 +55,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!value.trim() || submitting || disabled) return;
+    if (!value.trim() || submitting || disabled || mediaUploading) return;
     void onSubmit();
   };
 
@@ -180,6 +182,13 @@ export const PostComposer: React.FC<PostComposerProps> = ({
           </div>
         )}
 
+        <MediaUploader
+          value={value}
+          onChange={onChange}
+          disabled={submitting}
+          onUploadingChange={setMediaUploading}
+        />
+
         {error && (
           <div className="callout" style={{ marginTop: '0.85rem' }} role="alert">
             {error}
@@ -195,10 +204,14 @@ export const PostComposer: React.FC<PostComposerProps> = ({
         <button
           type="submit"
           className="btn"
-          disabled={!value.trim() || submitting || disabled}
+          disabled={!value.trim() || submitting || disabled || mediaUploading}
         >
-          {submitting ? 'AWAITING SIGNATURE…' : submitLabel}{' '}
-          {!submitting && <span className="arrow">→</span>}
+          {submitting
+            ? 'AWAITING SIGNATURE…'
+            : mediaUploading
+              ? 'UPLOADING MEDIA…'
+              : submitLabel}{' '}
+          {!submitting && !mediaUploading && <span className="arrow">→</span>}
         </button>
       </div>
     </form>
