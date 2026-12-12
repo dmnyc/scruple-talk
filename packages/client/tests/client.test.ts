@@ -28,6 +28,7 @@ import {
   computeSha256Hex,
   resolveBlossomBaseUrl,
 } from '../src/lib/blossom-client';
+import { pastedImages } from '../src/lib/clipboard';
 import { ContentRenderer } from '../src/components/ContentRenderer';
 import {
   generateAvatarModel,
@@ -604,5 +605,22 @@ describe('Blossom client helpers (BUD-02/BUD-03/BUD-11)', () => {
       'https://talk.scruple.money/media',
       'https://cdn.example.com',
     ]);
+  });
+});
+
+describe('pastedImages', () => {
+  const clipboard = (files: File[], text = '') => ({
+    files: files as unknown as FileList,
+    getData: (type: string) => (type === 'text/plain' ? text : ''),
+  });
+  const png = new File(['png'], 'image.png', { type: 'image/png' });
+
+  it('returns pasted images only', () => {
+    const video = new File(['mp4'], 'clip.mp4', { type: 'video/mp4' });
+    expect(pastedImages(clipboard([png, video]))).toEqual([png]);
+  });
+
+  it('leaves the paste alone when the clipboard has plain text', () => {
+    expect(pastedImages(clipboard([png], 'copied from a document'))).toEqual([]);
   });
 });

@@ -53,7 +53,7 @@ Open **http://localhost:5173** in your browser:
 1. Sign in via a **NIP-07** browser extension (`window.nostr`) or a **NIP-46 `bunker://`** remote signer — or enter any `npub1…` directly in the Payment Gate.
 2. Generate a unique Bech32m deposit address (`dxsl1p…`).
 3. In dev mock mode (`SCRUPLE_PAYMENT_BACKEND=mock` and `ENABLE_DEV_PAYMENT_SIMULATOR=true`), click **Simulate 5,000 grains mempool tx** (or `POST /api/dev/simulate-payment`) to test instant 0-conf whitelisting and live forum unlock.
-4. Open the composer and use **+ ATTACH IMAGE / VIDEO** (or drag files onto it). Uploads go to the local Blossom server at `/media` and the returned URLs are inserted into your post.
+4. Open the composer and use **+ ATTACH IMAGE / VIDEO** (or drag files onto it, or paste an image into the text box). Uploads go to the local Blossom server at `/media` and the returned URLs are inserted into your post.
 
 ---
 

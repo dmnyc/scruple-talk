@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
 import { ContentRenderer } from './ContentRenderer';
 import { EmojiPicker } from './EmojiPicker';
-import { MediaUploader } from './MediaUploader';
+import { MediaUploader, type MediaUploaderHandle } from './MediaUploader';
+import { pastedImages } from '../lib/clipboard';
 
 interface PostComposerProps {
   value: string;
@@ -34,6 +35,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [mediaUploading, setMediaUploading] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const uploaderRef = useRef<MediaUploaderHandle | null>(null);
 
   const insertAround = (before: string, after: string, fallback: string) => {
     const el = textareaRef.current;
@@ -51,6 +53,13 @@ export const PostComposer: React.FC<PostComposerProps> = ({
       el.focus();
       el.setSelectionRange(start + before.length, start + before.length + selected.length);
     });
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const images = pastedImages(e.clipboardData);
+    if (images.length === 0) return;
+    e.preventDefault();
+    uploaderRef.current?.uploadFiles(images);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -166,6 +175,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
             className="textarea"
             value={value}
             onChange={(e) => onChange(e.target.value)}
+            onPaste={handlePaste}
             placeholder={placeholder}
             disabled={submitting || disabled}
             rows={6}
@@ -183,6 +193,7 @@ export const PostComposer: React.FC<PostComposerProps> = ({
         )}
 
         <MediaUploader
+          ref={uploaderRef}
           value={value}
           onChange={onChange}
           disabled={submitting}
