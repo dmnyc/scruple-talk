@@ -17,6 +17,10 @@ never publishes a port to the LAN.
 | SQLite database | `/var/lib/scruple-talk/scruple-talk.sqlite` (WAL, service-user owned) |
 | Payment backend | `explorer` on Scruple **mainnet** via `https://explorer.scruple.money` |
 | Address allocator | `pool` — 200 watch-only pre-derived `xsl1p…` deposit addresses |
+| eCash admission | SIP-0002 **testnet** only via `https://testmint.scruple.money` (mainnet mint not deployed yet) |
+| eCash CLI | `/usr/local/bin/scruple-cash` 0.1.0 (built from `scruple-money/scruple-mint`) |
+| eCash wallets | `/var/lib/scruple-talk/ecash-{testnet,mainnet}` (service-user owned, passphrase in env) |
+| eCash mnemonics | `/etc/scruple-talk/ecash-{testnet,mainnet}-mnemonic.txt` (0600) and `/root/scruple-talk-wallet-backup/` on the host |
 | Address pool file | `/etc/scruple-talk/deposit-addresses.txt` (0644) |
 | Wallet | `/etc/scruple-talk/wallet.json` (encrypted; not used at runtime) |
 | Tunnel | `scruple-talk` (`a2040fab-27d1-41a1-af5e-f9c7461f8e25`) |
@@ -46,7 +50,26 @@ bash deploy/redeploy.sh
 
 Override `PROXMOX_HOST` or `CTID` if the target changes. The script updates the
 checkout in CT 304, reinstalls dependencies, rebuilds all workspace packages,
-restarts the service, and verifies `/api/health`.
+configures Blossom and SIP-0002 eCash admission, initializes/joins the eCash
+wallet when needed, restarts the service, and verifies `/api/health`,
+`/media`, and the eCash config.
+
+The eCash feature needs the `scruple-cash` CLI. It is already installed; after
+rebuilding CT 304 from scratch, install it first with:
+
+```bash
+bash deploy/install-scruple-cash.sh   # builds scruple-cash from source in CT 304
+```
+
+The deploy script aborts with a clear error if `scruple-cash` is missing.
+
+> **eCash is testnet-only right now.** The production federation is
+> `https://testmint.scruple.money` (`b5786e95…`), and `ECASH_ACCEPTED_NETWORKS`
+> is pinned to `testnet` because `mint.scruple.money` does not resolve yet.
+> Add `mainnet` to that variable once the mainnet mint is live. The eCash
+> wallet mnemonic is a separate 24-word backup from the L1 wallet: keep
+> `/etc/scruple-talk/ecash-testnet-mnemonic.txt` safe, or received notes cannot
+> be recovered.
 
 ## Operations
 
@@ -59,6 +82,12 @@ pct exec 304 -- curl -s http://127.0.0.1:3001/api/health | jq .
 pct exec 304 -- curl -s -H 'Accept: application/nostr+json' http://127.0.0.1:3001/ | jq .
 pct exec 304 -- sqlite3 /var/lib/scruple-talk/scruple-talk.sqlite \
   'select count(*) from deposit_address_pool; select count(*) from invoices;'
+# eCash wallet balance / joined federations
+pct exec 304 -- bash -lc '
+  . /etc/scruple-talk/scruple-talk.env
+  /usr/local/bin/scruple-cash --network testnet \
+    --wallet-dir "$ECASH_TESTNET_WALLET_DIR" --passphrase "$ECASH_PASSPHRASE" balance
+'
 ```
 
 ## Extending the deposit-address pool
