@@ -96,6 +96,25 @@ CREATE TABLE IF NOT EXISTS blossom_blobs (
 
 CREATE INDEX IF NOT EXISTS idx_blossom_blobs_pubkey_uploaded
   ON blossom_blobs(pubkey, uploaded_at DESC);
+
+CREATE TABLE IF NOT EXISTS ecash_payments (
+  id               TEXT PRIMARY KEY,
+  pubkey           TEXT NOT NULL,
+  network          TEXT NOT NULL CHECK (network IN ('mainnet', 'testnet', 'devnet')),
+  federation_id    TEXT NOT NULL,
+  gateway_url      TEXT NOT NULL,
+  token_sha256     TEXT NOT NULL UNIQUE,
+  gross_grains     INTEGER NOT NULL,
+  fee_grains       INTEGER NOT NULL DEFAULT 0,
+  net_grains       INTEGER NOT NULL,
+  received_note_id TEXT,
+  tree_id          INTEGER,
+  leaf_index       INTEGER,
+  received_at      INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ecash_payments_pubkey
+  ON ecash_payments(pubkey, received_at DESC);
 `;
 
 export function runMigrations(db: DatabaseSync): void {

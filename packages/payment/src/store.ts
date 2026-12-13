@@ -72,6 +72,44 @@ export interface PoolStats {
   claimed: number;
 }
 
+export interface EcashPaymentRecord {
+  id: string;
+  pubkey: string;
+  network: ScrupleNetwork;
+  federationId: string;
+  gatewayUrl: string;
+  tokenSha256: string;
+  grossGrains: number;
+  feeGrains: number;
+  netGrains: number;
+  receivedNoteId: string | null;
+  treeId: number | null;
+  leafIndex: number | null;
+  receivedAt: number;
+}
+
+export interface RecordEcashPaymentInput {
+  id: string;
+  pubkey: string;
+  network: ScrupleNetwork;
+  federationId: string;
+  gatewayUrl: string;
+  tokenSha256: string;
+  grossGrains: number;
+  feeGrains: number;
+  netGrains: number;
+  receivedNoteId: string | null;
+  treeId: number | null;
+  leafIndex: number | null;
+  nowSec?: number;
+}
+
+export interface RecordEcashPaymentResult {
+  ecashPayment: EcashPaymentRecord;
+  whitelistEntry: WhitelistEntry;
+  newlyWhitelisted: boolean;
+}
+
 interface InvoiceRow {
   id: string;
   pubkey: string;
@@ -109,6 +147,22 @@ interface PoolRow {
   network: string;
   claimed_by_pubkey: string | null;
   claimed_at: number | null;
+}
+
+interface EcashPaymentRow {
+  id: string;
+  pubkey: string;
+  network: string;
+  federation_id: string;
+  gateway_url: string;
+  token_sha256: string;
+  gross_grains: number;
+  fee_grains: number;
+  net_grains: number;
+  received_note_id: string | null;
+  tree_id: number | null;
+  leaf_index: number | null;
+  received_at: number;
 }
 
 function nowUnixSeconds(): number {
@@ -158,6 +212,25 @@ function mapPoolRow(row: PoolRow): AllocatedDepositAddress {
     addrHash: row.addr_hash,
     addrVersion,
     network: row.network as ScrupleNetwork,
+  };
+}
+
+function mapEcashPaymentRow(row: EcashPaymentRow): EcashPaymentRecord {
+  return {
+    id: row.id,
+    pubkey: row.pubkey,
+    network: row.network as ScrupleNetwork,
+    federationId: row.federation_id,
+    gatewayUrl: row.gateway_url,
+    tokenSha256: row.token_sha256,
+    grossGrains: Number(row.gross_grains),
+    feeGrains: Number(row.fee_grains),
+    netGrains: Number(row.net_grains),
+    receivedNoteId: row.received_note_id ?? null,
+    treeId: row.tree_id === null || row.tree_id === undefined ? null : Number(row.tree_id),
+    leafIndex:
+      row.leaf_index === null || row.leaf_index === undefined ? null : Number(row.leaf_index),
+    receivedAt: Number(row.received_at),
   };
 }
 
@@ -541,6 +614,103 @@ export class PaymentStore implements WhitelistStore {
 
       return {
         invoice: mapInvoiceRow(updatedInvoice),
+        whitelistEntry: mapWhitelistRow(whitelistRow),
+        newlyWhitelisted,
+      };
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // eCash Payments CRUD
+  // ---------------------------------------------------------------------------
+
+  hasEcashTokenSha256(tokenSha256: string): boolean {
+    const row = this.db
+      .prepare('SELECT 1 AS ok FROM ecash_payments WHERE token_sha256 = ? LIMIT 1')
+      .get(tokenSha256.trim().toLowerCase()) as { ok: number } | undefined;
+    return row !== undefined;
+  }
+
+  getEcashPaymentByPubkey(pubkey: string): EcashPaymentRecord | null {
+    const row = this.db
+      .prepare(
+        `SELECT * FROM ecash_payments
+         WHERE pubkey = ?
+         ORDER BY received_at DESC, rowid DESC
+         LIMIT 1`,
+      )
+      .get(pubkey.trim().toLowerCase()) as EcashPaymentRow | undefined;
+    return row ? mapEcashPaymentRow(row) : null;
+  }
+
+  /**
+   * Atomically records a redeemed SIP-0002 eCash admission payment and inserts the
+   * payer's pubkey into `whitelist` inside a single `BEGIN IMMEDIATE` transaction.
+   */
+  recordEcashPaymentAndWhitelist(input: RecordEcashPaymentInput): RecordEcashPaymentResult {
+    const now = input.nowSec ?? nowUnixSeconds();
+    const pubkey = input.pubkey.trim().toLowerCase();
+    const txRef = `ecash:${input.network}:${input.receivedNoteId ?? input.id}`;
+
+    return this.withTransaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO ecash_payments (
+            id,
+            pubkey,
+            network,
+            federation_id,
+            gateway_url,
+            token_sha256,
+            gross_grains,
+            fee_grains,
+            net_grains,
+            received_note_id,
+            tree_id,
+            leaf_index,
+            received_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          input.id,
+          pubkey,
+          input.network,
+          input.federationId.toLowerCase(),
+          input.gatewayUrl,
+          input.tokenSha256.toLowerCase(),
+          input.grossGrains,
+          input.feeGrains,
+          input.netGrains,
+          input.receivedNoteId,
+          input.treeId,
+          input.leafIndex,
+          now,
+        );
+
+      const insertResult = this.db
+        .prepare(
+          `INSERT OR IGNORE INTO whitelist (
+            pubkey,
+            granted_at,
+            grant_reason,
+            invoice_id,
+            paid_grains,
+            txid
+          ) VALUES (?, ?, 'payment', NULL, ?, ?)`,
+        )
+        .run(pubkey, now, input.netGrains, txRef);
+
+      const newlyWhitelisted = Number(insertResult.changes) > 0;
+
+      const paymentRow = this.db
+        .prepare('SELECT * FROM ecash_payments WHERE id = ? LIMIT 1')
+        .get(input.id) as unknown as EcashPaymentRow;
+      const whitelistRow = this.db
+        .prepare('SELECT * FROM whitelist WHERE pubkey = ? LIMIT 1')
+        .get(pubkey) as unknown as WhitelistRow;
+
+      return {
+        ecashPayment: mapEcashPaymentRow(paymentRow),
         whitelistEntry: mapWhitelistRow(whitelistRow),
         newlyWhitelisted,
       };

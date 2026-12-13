@@ -11,6 +11,7 @@ import {
 } from '@scruple-talk/shared';
 import type { DatabaseSync } from '@scruple-talk/shared/db';
 import { createPaymentBackend } from './backends/index.js';
+import { createEcashRedeemerFromEnv, type EcashRedeemer } from './ecash.js';
 import { PaymentPoller } from './poller.js';
 import { createPaymentRouter, type PaymentRouterOptions } from './router.js';
 import { PaymentService, type WhitelistEvent } from './service.js';
@@ -24,7 +25,29 @@ export {
   type MarkInvoicePaidInput,
   type MarkInvoicePaidResult,
   type PoolStats,
+  type EcashPaymentRecord,
+  type RecordEcashPaymentInput,
+  type RecordEcashPaymentResult,
 } from './store.js';
+
+export {
+  CliEcashRedeemer,
+  MockEcashRedeemer,
+  EcashRedemptionError,
+  createEcashRedeemerFromEnv,
+  isAllowedMintUrl,
+  DEFAULT_MAINNET_MINT_URL,
+  DEFAULT_TESTNET_MINT_URL,
+  DEFAULT_ACCEPTED_ECASH_NETWORKS,
+  type EcashRedeemer,
+  type EcashRedemptionResult,
+  type TrustedEcashMint,
+  type CliEcashRedeemerOptions,
+  type MockEcashRedeemerOptions,
+  type EcashCliExecFn,
+  type EcashFetchFn,
+  type CreateEcashRedeemerOptions,
+} from './ecash.js';
 
 export {
   createAddressAllocator,
@@ -58,6 +81,7 @@ export {
   PaymentService,
   PaymentError,
   toInvoiceDTO,
+  toEcashPaymentDTO,
   type PaymentServiceOptions,
   type WhitelistEvent,
   type ProcessedInvoiceUpdate,
@@ -88,6 +112,7 @@ export interface CreatePaymentModuleOptions {
   network?: ScrupleNetwork;
   backendMode?: PaymentBackendMode;
   backend?: PaymentBackend;
+  ecashRedeemer?: EcashRedeemer | null;
   allocator?: AddressAllocator;
   devSimulateEnabled?: boolean;
   seedPubkeys?: string[];
@@ -193,9 +218,15 @@ export function createPaymentModule(options: CreatePaymentModuleOptions): Paymen
     store.seedPubkeys(seedPubkeys);
   }
 
+  const ecashRedeemer =
+    options.ecashRedeemer !== undefined
+      ? options.ecashRedeemer
+      : createEcashRedeemerFromEnv({ env, backendMode: backend.mode });
+
   const service = new PaymentService({
     store,
     backend,
+    ecashRedeemer,
     requiredGrains,
     statusCheckDebounceMs: options.statusCheckDebounceMs,
     onWhitelist: options.onWhitelist,

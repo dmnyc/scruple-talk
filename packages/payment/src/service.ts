@@ -1,18 +1,23 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   DEFAULT_MIN_PAYMENT_GRAINS_NUMBER,
+  extractScashToken,
   normalizePubkey,
   parseScrupleAddress,
   pubkeyToNpub,
+  type EcashConfigDTO,
+  type EcashPaymentDTO,
   type HealthResponse,
   type InvoiceDTO,
   type InvoiceStatusResponse,
+  type PayWithEcashRequest,
   type PaymentBackend,
   type SimulatePaymentRequest,
   type WhitelistEntry,
 } from '@scruple-talk/shared';
 import { AddressPoolExhaustedError } from './allocators/pool.js';
-import type { InvoiceRecord, PaymentStore } from './store.js';
+import { EcashRedemptionError, type EcashRedeemer } from './ecash.js';
+import type { EcashPaymentRecord, InvoiceRecord, PaymentStore } from './store.js';
 
 export class PaymentError extends Error {
   readonly code: string;
@@ -29,6 +34,7 @@ export class PaymentError extends Error {
 export interface PaymentServiceOptions {
   store: PaymentStore;
   backend: PaymentBackend;
+  ecashRedeemer?: EcashRedeemer | null;
   requiredGrains?: number | bigint;
   statusCheckDebounceMs?: number;
   onWhitelist?: (event: WhitelistEvent) => void;
@@ -39,7 +45,7 @@ export interface PaymentServiceOptions {
 export interface WhitelistEvent {
   pubkey: string;
   invoiceId: string;
-  status: 'mempool' | 'confirmed';
+  status: 'mempool' | 'confirmed' | 'ecash';
   receivedGrains: number;
   txid: string | null;
 }
@@ -81,10 +87,25 @@ export function toInvoiceDTO(record: InvoiceRecord): InvoiceDTO {
   };
 }
 
+export function toEcashPaymentDTO(record: EcashPaymentRecord): EcashPaymentDTO {
+  return {
+    id: record.id,
+    network: record.network,
+    federationId: record.federationId,
+    gatewayUrl: record.gatewayUrl,
+    grossGrains: record.grossGrains,
+    feeGrains: record.feeGrains,
+    netGrains: record.netGrains,
+    receivedNoteId: record.receivedNoteId,
+    receivedAt: record.receivedAt,
+  };
+}
+
 function buildStatusResponse(
   pubkey: string,
   whitelistEntry: WhitelistEntry | null,
   invoice: InvoiceRecord | null,
+  ecashPayment: EcashPaymentRecord | null = null,
 ): InvoiceStatusResponse {
   return {
     pubkey,
@@ -93,12 +114,14 @@ function buildStatusResponse(
     whitelistedAt: whitelistEntry?.grantedAt ?? null,
     grantReason: whitelistEntry?.grantReason ?? null,
     invoice: invoice ? toInvoiceDTO(invoice) : null,
+    ...(ecashPayment ? { ecashPayment: toEcashPaymentDTO(ecashPayment) } : {}),
   };
 }
 
 export class PaymentService {
   readonly store: PaymentStore;
   readonly backend: PaymentBackend;
+  readonly ecashRedeemer: EcashRedeemer | null;
   readonly requiredGrains: number;
 
   private readonly statusCheckDebounceMs: number;
@@ -115,6 +138,7 @@ export class PaymentService {
   constructor(options: PaymentServiceOptions) {
     this.store = options.store;
     this.backend = options.backend;
+    this.ecashRedeemer = options.ecashRedeemer ?? null;
     const reqGrains =
       options.requiredGrains !== undefined
         ? typeof options.requiredGrains === 'bigint'
@@ -152,9 +176,10 @@ export class PaymentService {
     const existingWhitelist = this.store.getWhitelistEntry(pubkey);
     if (existingWhitelist) {
       const existingInvoice = this.store.getInvoiceByPubkey(pubkey);
+      const existingEcash = this.store.getEcashPaymentByPubkey(pubkey);
       return {
         created: false,
-        status: buildStatusResponse(pubkey, existingWhitelist, existingInvoice),
+        status: buildStatusResponse(pubkey, existingWhitelist, existingInvoice, existingEcash),
       };
     }
 
@@ -177,9 +202,10 @@ export class PaymentService {
       const recheckWhitelist = this.store.getWhitelistEntry(pubkey);
       if (recheckWhitelist) {
         const inv = this.store.getInvoiceByPubkey(pubkey);
+        const ecash = this.store.getEcashPaymentByPubkey(pubkey);
         return {
           created: false,
-          status: buildStatusResponse(pubkey, recheckWhitelist, inv),
+          status: buildStatusResponse(pubkey, recheckWhitelist, inv, ecash),
         };
       }
 
@@ -265,7 +291,122 @@ export class PaymentService {
       }
     }
 
-    return buildStatusResponse(pubkey, whitelistEntry, invoice);
+    const ecashPayment = this.store.getEcashPaymentByPubkey(pubkey);
+    return buildStatusResponse(pubkey, whitelistEntry, invoice, ecashPayment);
+  }
+
+  getEcashConfig(): EcashConfigDTO {
+    if (!this.ecashRedeemer || !this.ecashRedeemer.enabled) {
+      return {
+        enabled: false,
+        acceptedNetworks: [],
+        mints: [],
+      };
+    }
+    return this.ecashRedeemer.getConfigDTO();
+  }
+
+  /**
+   * Redeem a SIP-0002 Scruple eCash bearer token (`scashA...`, testnet or mainnet)
+   * and atomically whitelist the bound Nostr pubkey.
+   */
+  async payWithEcash(req: PayWithEcashRequest): Promise<InvoiceStatusResponse> {
+    if (!this.ecashRedeemer || !this.ecashRedeemer.enabled) {
+      throw new PaymentError(
+        'ecash_disabled',
+        'Scruple eCash admission is not enabled on this relay.',
+        503,
+      );
+    }
+
+    const pubkey = normalizePubkey(req.pubkey);
+    if (!pubkey) {
+      throw new PaymentError(
+        'invalid_pubkey',
+        'Invalid Nostr pubkey. Provide an npub1... identifier or 64-character hex pubkey.',
+        400,
+      );
+    }
+
+    if (typeof req.token !== 'string' || !req.token.trim()) {
+      throw new PaymentError(
+        'invalid_ecash_token',
+        'Request body must include a non-empty scashA... eCash "token".',
+        400,
+      );
+    }
+
+    // Never consume a user's eCash token if their pubkey is already whitelisted
+    const existingWhitelist = this.store.getWhitelistEntry(pubkey);
+    if (existingWhitelist) {
+      throw new PaymentError(
+        'already_whitelisted',
+        'This Nostr pubkey is already whitelisted; your eCash token was not redeemed.',
+        409,
+      );
+    }
+
+    const extracted = extractScashToken(req.token);
+    if (!extracted) {
+      throw new PaymentError(
+        'invalid_ecash_token',
+        'Provide a valid SIP-0002 Scruple eCash token starting with scashA...',
+        400,
+      );
+    }
+
+    const tokenSha = createHash('sha256').update(extracted, 'utf8').digest('hex');
+    if (this.store.hasEcashTokenSha256(tokenSha)) {
+      throw new PaymentError(
+        'ecash_token_spent',
+        'This eCash token has already been redeemed for admission.',
+        409,
+      );
+    }
+
+    let redeemed;
+    try {
+      redeemed = await this.ecashRedeemer.redeemToken(extracted, this.requiredGrains);
+    } catch (err) {
+      if (err instanceof EcashRedemptionError) {
+        throw new PaymentError(err.code, err.message, err.statusCode);
+      }
+      throw new PaymentError(
+        'ecash_redeem_failed',
+        err instanceof Error ? err.message : 'Failed to redeem eCash token.',
+        502,
+      );
+    }
+
+    const paymentId = randomUUID();
+    const recorded = this.store.recordEcashPaymentAndWhitelist({
+      id: paymentId,
+      pubkey,
+      network: redeemed.network,
+      federationId: redeemed.federationId,
+      gatewayUrl: redeemed.gatewayUrl,
+      tokenSha256: redeemed.tokenSha256,
+      grossGrains: redeemed.grossGrains,
+      feeGrains: redeemed.feeGrains,
+      netGrains: redeemed.netGrains,
+      receivedNoteId: redeemed.receivedNoteId,
+      treeId: redeemed.treeId,
+      leafIndex: redeemed.leafIndex,
+      nowSec: this.nowSecFn(),
+    });
+
+    if (recorded.newlyWhitelisted) {
+      this.onWhitelist?.({
+        pubkey,
+        invoiceId: paymentId,
+        status: 'ecash',
+        receivedGrains: recorded.ecashPayment.netGrains,
+        txid: recorded.whitelistEntry.txid,
+      });
+    }
+
+    const invoice = this.store.getInvoiceByPubkey(pubkey);
+    return buildStatusResponse(pubkey, recorded.whitelistEntry, invoice, recorded.ecashPayment);
   }
 
   /**
