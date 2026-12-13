@@ -83,10 +83,10 @@ pct exec 304 -- curl -s -H 'Accept: application/nostr+json' http://127.0.0.1:300
 pct exec 304 -- sqlite3 /var/lib/scruple-talk/scruple-talk.sqlite \
   'select count(*) from deposit_address_pool; select count(*) from invoices;'
 # eCash wallet balance / joined federations
-pct exec 304 -- bash -lc '
-  . /etc/scruple-talk/scruple-talk.env
+pct exec 304 -- bash -c '
+  PASS="$(sed -n "s/^ECASH_PASSPHRASE=//p" /etc/scruple-talk/scruple-talk.env)"
   /usr/local/bin/scruple-cash --network testnet \
-    --wallet-dir "$ECASH_TESTNET_WALLET_DIR" --passphrase "$ECASH_PASSPHRASE" balance
+    --wallet-dir /var/lib/scruple-talk/ecash-testnet --passphrase "$PASS" balance
 '
 ```
 
