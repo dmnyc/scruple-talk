@@ -177,6 +177,7 @@ export function createPaymentRouter(options: PaymentRouterOptions): HttpHandler 
     profileRelays,
     blossomUrl: options.blossomUrl ?? '',
     blossomUploadMaxBytes: options.blossomUploadMaxBytes ?? 0,
+    ecash: service.getEcashConfig(),
   };
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
@@ -290,6 +291,59 @@ export function createPaymentRouter(options: PaymentRouterOptions): HttpHandler 
         }
 
         const status = await service.getStatus(decodedPubkey);
+        sendJson(res, 200, status, corsOrigin);
+        return true;
+      }
+
+      // POST /api/pay/ecash
+      if (pathname === '/api/pay/ecash') {
+        if (method !== 'POST') {
+          sendError(res, 405, 'method_not_allowed', 'Expected POST /api/pay/ecash.', corsOrigin);
+          return true;
+        }
+        const ip = getClientIp(req);
+        if (!rateLimiter.allow(ip)) {
+          sendError(
+            res,
+            429,
+            'rate_limited',
+            'Too many payment requests. Please wait a minute and try again.',
+            corsOrigin,
+          );
+          return true;
+        }
+
+        const body = await readJsonBody(req, maxBodyBytes);
+        if (!body || typeof body !== 'object') {
+          sendError(res, 400, 'invalid_input', 'Request body must be a JSON object.', corsOrigin);
+          return true;
+        }
+        const payload = body as { pubkey?: unknown; token?: unknown };
+        if (typeof payload.pubkey !== 'string') {
+          sendError(
+            res,
+            400,
+            'invalid_pubkey',
+            'Request body must contain a "pubkey" string (npub1... or 64-char hex).',
+            corsOrigin,
+          );
+          return true;
+        }
+        if (typeof payload.token !== 'string') {
+          sendError(
+            res,
+            400,
+            'invalid_ecash_token',
+            'Request body must contain a "token" string (scashA...).',
+            corsOrigin,
+          );
+          return true;
+        }
+
+        const status = await service.payWithEcash({
+          pubkey: payload.pubkey,
+          token: payload.token,
+        });
         sendJson(res, 200, status, corsOrigin);
         return true;
       }

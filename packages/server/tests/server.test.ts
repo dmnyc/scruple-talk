@@ -9,6 +9,7 @@ import {
   buildAuthTemplate,
   buildReplyTemplate,
   buildTopicTemplate,
+  encodeScashToken,
   NOSTR_KINDS,
   pubkeyToNpub,
   type AppConfigResponse,
@@ -511,5 +512,83 @@ describe('Scruple Talk Unified Server End-to-End', () => {
     expect(configuredHtml).toContain('rel="canonical" href="https://talk.scruple.money/"');
     // Publisher URL to flagship scruple.money remains intact
     expect(configuredHtml).toContain('"url": "https://scruple.money/"');
+  });
+
+  it('unlocks NIP-42 relay access immediately upon testnet or mainnet eCash payment via POST /api/pay/ecash', async () => {
+    server = await createScrupleTalkServer({
+      host: '127.0.0.1',
+      port: 0,
+      dbPath: ':memory:',
+      startPoller: false,
+      env: {
+        NODE_ENV: 'test',
+        SCRUPLE_PAYMENT_BACKEND: 'mock',
+        SCRUPLE_NETWORK: 'mainnet',
+        ECASH_ENABLED: 'true',
+        ECASH_ACCEPTED_NETWORKS: 'mainnet,testnet',
+        ECASH_MODE: 'mock',
+      },
+    });
+
+    const cfgRes = await fetch(`${server.httpUrl}/api/config`);
+    const cfg = (await cfgRes.json()) as AppConfigResponse;
+    expect(cfg.ecash?.enabled).toBe(true);
+    expect(cfg.ecash?.acceptedNetworks).toEqual(['mainnet', 'testnet']);
+
+    const userSk = generateSecretKey();
+    const userPk = getPublicKey(userSk);
+    const userNpub = pubkeyToNpub(userPk);
+
+    // Connect and authenticate via NIP-42 before paying
+    const client = await TestWsClient.connect(`${server.relayUrl}/ws`);
+    openClients.push(client);
+    const authChallengeMsg = await client.nextMessage();
+    const challenge = authChallengeMsg[1] as string;
+
+    const authEvent = finalizeEvent(buildAuthTemplate(`${server.relayUrl}/ws`, challenge), userSk);
+    client.send(['AUTH', authEvent]);
+    const authOk = await client.nextMatching((m) => m[0] === 'OK' && m[1] === authEvent.id);
+    expect(authOk[2]).toBe(true);
+
+    // Pre-payment REQ is rejected with restricted:
+    client.send(['REQ', 'pre-ecash', { kinds: [11] }]);
+    const restricted = await client.nextMatching((m) => m[0] === 'CLOSED' && m[1] === 'pre-ecash');
+    expect(String(restricted[2])).toMatch(/^restricted:/);
+
+    // Pay with testnet eCash (5,000 grains)
+    const testnetFed = 'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f';
+    const token = encodeScashToken({
+      fedId: testnetFed,
+      gatewayUrl: 'https://testmint.scruple.money',
+      memo: 'Scruple Talk admission',
+      notes: [{ treeId: 0, leafIndex: 5, amount: 5_000, secret: new Uint8Array(32).fill(0x42) }],
+    });
+
+    const payRes = await fetch(`${server.httpUrl}/api/pay/ecash`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pubkey: userNpub, token }),
+    });
+    expect(payRes.status).toBe(200);
+    const payBody = (await payRes.json()) as InvoiceStatusResponse;
+    expect(payBody.whitelisted).toBe(true);
+    expect(payBody.ecashPayment?.network).toBe('testnet');
+
+    // Same WebSocket connection can now immediately publish and read NIP-70 topics!
+    const topic = finalizeEvent(
+      buildTopicTemplate({
+        title: 'Admitted via Scruple eCash',
+        categorySlug: 'general-discussion',
+        content: 'Instant admission using testnet eCash.',
+      }),
+      userSk,
+    );
+    client.send(['EVENT', topic]);
+    const topicOk = await client.nextMatching((m) => m[0] === 'OK' && m[1] === topic.id);
+    expect(topicOk[2]).toBe(true);
+
+    client.send(['REQ', 'post-ecash', { ids: [topic.id] }]);
+    const evFrame = await client.nextMatching((m) => m[0] === 'EVENT' && m[1] === 'post-ecash');
+    expect((evFrame[2] as NostrEvent).id).toBe(topic.id);
   });
 });

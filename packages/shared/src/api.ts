@@ -1,3 +1,4 @@
+import type { EcashConfigDTO, EcashPaymentDTO } from './ecash.js';
 import type { ForumCategory } from './nostr.js';
 import type { ChainHealthStatus, PaymentBackendMode, WhitelistGrantReason } from './payment.js';
 import type { ScrupleNetwork } from './scruple-address.js';
@@ -28,6 +29,8 @@ export interface AppConfigResponse {
   blossomUrl: string;
   /** Maximum accepted Blossom upload size in bytes (0 when disabled). */
   blossomUploadMaxBytes: number;
+  /** SIP-0002 Scruple eCash admission configuration (testnet & mainnet). */
+  ecash?: EcashConfigDTO;
 }
 
 export type InvoiceStatus = 'pending' | 'mempool' | 'confirmed';
@@ -61,10 +64,17 @@ export interface InvoiceStatusResponse {
   whitelistedAt: number | null;
   grantReason: WhitelistGrantReason | null;
   invoice: InvoiceDTO | null;
+  /** Present when admission was paid via SIP-0002 Scruple eCash. */
+  ecashPayment?: EcashPaymentDTO | null;
 }
 
 export interface CreateInvoiceRequest {
   pubkey: string;
+}
+
+export interface PayWithEcashRequest {
+  pubkey: string;
+  token: string;
 }
 
 export interface SimulatePaymentRequest {

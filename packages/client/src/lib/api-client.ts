@@ -10,6 +10,7 @@ import {
   type CreateInvoiceRequest,
   type HealthResponse,
   type InvoiceStatusResponse,
+  type PayWithEcashRequest,
   type SimulatePaymentRequest,
 } from '@scruple-talk/shared';
 
@@ -45,6 +46,11 @@ export function getFallbackAppConfig(): AppConfigResponse {
     profileRelays: [...DEFAULT_PROFILE_RELAYS],
     blossomUrl: '/media',
     blossomUploadMaxBytes: 100 * 1024 * 1024,
+    ecash: {
+      enabled: true,
+      acceptedNetworks: ['mainnet', 'testnet'],
+      mints: [],
+    },
   };
 }
 
@@ -113,5 +119,15 @@ export function simulatePayment(payload: SimulatePaymentRequest): Promise<Invoic
   return requestJson<InvoiceStatusResponse>('/api/dev/simulate-payment', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export function payWithEcash(payload: PayWithEcashRequest): Promise<InvoiceStatusResponse> {
+  return requestJson<InvoiceStatusResponse>('/api/pay/ecash', {
+    method: 'POST',
+    body: JSON.stringify({
+      pubkey: payload.pubkey.trim(),
+      token: payload.token.trim(),
+    }),
   });
 }

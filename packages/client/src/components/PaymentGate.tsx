@@ -11,6 +11,7 @@ import {
 import {
   createOrGetInvoice,
   fetchInvoiceStatus,
+  payWithEcash,
   simulatePayment,
 } from '../lib/api-client';
 import { copyToClipboard, explorerTxUrl, truncateMiddle } from '../lib/format';
@@ -52,6 +53,9 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
   const [loadingInvoice, setLoadingInvoice] = useState(false);
   const [checkingNow, setCheckingNow] = useState(false);
   const [simulating, setSimulating] = useState(false);
+  const [payMethod, setPayMethod] = useState<'onchain' | 'ecash'>('onchain');
+  const [ecashToken, setEcashToken] = useState('');
+  const [redeemingEcash, setRedeemingEcash] = useState(false);
   const [invoiceError, setInvoiceError] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copiedAddr, setCopiedAddr] = useState(false);
@@ -194,6 +198,38 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
     }
   };
 
+  const handleRedeemEcash = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetPubkey = invoiceStatus?.pubkey ?? pubkey ?? normalizePubkey(pubkeyInput.trim());
+    if (!targetPubkey) {
+      setInvoiceError('Connect a signer or enter your Nostr pubkey first.');
+      return;
+    }
+    if (!ecashToken.trim()) {
+      setInvoiceError('Paste a Scruple eCash token (scashA…) to redeem.');
+      return;
+    }
+    setRedeemingEcash(true);
+    setInvoiceError(null);
+    try {
+      const res = await payWithEcash({
+        pubkey: targetPubkey,
+        token: ecashToken.trim(),
+      });
+      setInvoiceStatus(res);
+      setEcashToken('');
+      if (res.whitelisted && signer && pubkey === res.pubkey) {
+        retryAccess();
+      }
+    } catch (err) {
+      setInvoiceError(
+        err instanceof Error ? err.message : 'Failed to redeem Scruple eCash token.',
+      );
+    } finally {
+      setRedeemingEcash(false);
+    }
+  };
+
   const handleCopyAddress = async () => {
     if (!depositAddress) return;
     const ok = await copyToClipboard(depositAddress);
@@ -204,6 +240,12 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
   };
 
   const invoice = invoiceStatus?.invoice ?? null;
+  const ecashPayment = invoiceStatus?.ecashPayment ?? null;
+  const ecashEnabled = Boolean(config.ecash?.enabled);
+  const ecashNetworksLabel =
+    config.ecash?.acceptedNetworks && config.ecash.acceptedNetworks.length > 0
+      ? config.ecash.acceptedNetworks.map((n) => n.toUpperCase()).join(' / ')
+      : 'MAINNET / TESTNET';
   const isWhitelisted = Boolean(invoiceStatus?.whitelisted);
   const isPartial =
     !isWhitelisted && Boolean(invoice && invoice.receivedGrains > 0 && invoice.remainingGrains > 0);
@@ -213,7 +255,11 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
   let stampText = `AWAITING ${formatGrains(config.requiredGrains).toUpperCase()}`;
   let stampClass = 'stamp';
   if (isWhitelisted) {
-    stampText = invoice?.status === 'confirmed' ? 'ADMITTED · CONFIRMED ✓' : 'ADMITTED · WHITELISTED ✓';
+    stampText = ecashPayment
+      ? `ADMITTED · ECASH (${ecashPayment.network.toUpperCase()}) ✓`
+      : invoice?.status === 'confirmed'
+        ? 'ADMITTED · CONFIRMED ✓'
+        : 'ADMITTED · WHITELISTED ✓';
     stampClass = 'stamp stamp-olive';
   } else if (isDoubleSpend) {
     stampText = 'DOUBLE-SPEND · WAIT CONFIRM';
@@ -492,7 +538,9 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
       <div className="receipt" aria-live="polite">
         <div className={stampClass}>{stampText}</div>
         <div className="receipt-header">
-          SCRUPLE ADMISSION LEDGER · 0-CONF MEMPOOL ({config.network.toUpperCase()})
+          {ecashEnabled
+            ? `SCRUPLE ADMISSION LEDGER · ON-CHAIN OR ECASH (${ecashNetworksLabel})`
+            : `SCRUPLE ADMISSION LEDGER · 0-CONF MEMPOOL (${config.network.toUpperCase()})`}
         </div>
 
         {!invoiceStatus ? (
@@ -517,8 +565,69 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
           </div>
         ) : (
           <>
+            {ecashEnabled && !isWhitelisted && (
+              <div className="seg-tabs" role="tablist" style={{ marginBottom: '1rem' }}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={payMethod === 'onchain'}
+                  className={`seg-tab ${payMethod === 'onchain' ? 'active' : ''}`}
+                  onClick={() => {
+                    setPayMethod('onchain');
+                    setInvoiceError(null);
+                  }}
+                >
+                  ON-CHAIN ({config.network.toUpperCase()})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={payMethod === 'ecash'}
+                  className={`seg-tab ${payMethod === 'ecash' ? 'active' : ''}`}
+                  onClick={() => {
+                    setPayMethod('ecash');
+                    setInvoiceError(null);
+                  }}
+                >
+                  ECASH ({ecashNetworksLabel})
+                </button>
+              </div>
+            )}
+
+            {/* eCash Bearer Token Redemption Form */}
+            {ecashEnabled && !isWhitelisted && payMethod === 'ecash' && (
+              <form onSubmit={(e) => void handleRedeemEcash(e)} style={{ marginBottom: '1rem' }}>
+                <label htmlFor="gate-ecash-token" className="field-label">
+                  SCRUPLE ECASH TOKEN (SCASHA… · {ecashNetworksLabel})
+                </label>
+                <textarea
+                  id="gate-ecash-token"
+                  className="input input-mono"
+                  rows={3}
+                  style={{ width: '100%', resize: 'vertical', marginBottom: '0.65rem' }}
+                  placeholder="scashA…"
+                  value={ecashToken}
+                  onChange={(e) => setEcashToken(e.target.value)}
+                  disabled={redeemingEcash}
+                />
+                <button
+                  type="submit"
+                  className="btn"
+                  style={{ width: '100%' }}
+                  disabled={redeemingEcash || !ecashToken.trim()}
+                >
+                  {redeemingEcash
+                    ? 'REDEEMING ECASH…'
+                    : `REDEEM ${formatGrains(config.requiredGrains).toUpperCase()} ECASH →`}
+                </button>
+                <p style={{ marginTop: '0.55rem', fontSize: '0.82rem', color: 'var(--muted)' }}>
+                  Instant admission via SIP-0002 bearer eCash from trusted {ecashNetworksLabel.toLowerCase()} mints.
+                </p>
+              </form>
+            )}
+
             {/* QR Code when an invoice exists */}
-            {depositAddress && !isWhitelisted && (
+            {depositAddress && !isWhitelisted && payMethod === 'onchain' && (
               <div className="qr-stage">
                 <div className="qr-frame">
                   {qrDataUrl ? (
@@ -630,11 +739,13 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
                     <>
                       <span className="status-dot status-dot-olive" />
                       <span style={{ color: 'var(--olive)', fontWeight: 600 }}>
-                        {invoice?.status === 'confirmed'
-                          ? `Confirmed (${invoice.confirmations} conf)`
-                          : invoice?.status === 'mempool'
-                            ? 'Detected in mempool (0-conf)'
-                            : 'Whitelisted'}
+                        {ecashPayment
+                          ? `Paid via eCash (${ecashPayment.network})`
+                          : invoice?.status === 'confirmed'
+                            ? `Confirmed (${invoice.confirmations} conf)`
+                            : invoice?.status === 'mempool'
+                              ? 'Detected in mempool (0-conf)'
+                              : 'Whitelisted'}
                       </span>
                     </>
                   ) : (

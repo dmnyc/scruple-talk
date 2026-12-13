@@ -11,7 +11,9 @@ import {
   buildReactionTemplate,
   buildReplyTemplate,
   buildTopicTemplate,
+  encodeScashToken,
   ensureProtectedTag,
+  extractScashToken,
   formatAddressBech32m,
   formatAddressLegacy,
   formatGrains,
@@ -24,10 +26,12 @@ import {
   normalizeScrupleAddress,
   parseReactionEvent,
   parseReplyEvent,
+  parseScashToken,
   parseScrupleAddress,
   parseTopicEvent,
   pubkeyToNpub,
   truncateNpub,
+  validateBearerScashToken,
 } from '../src/index.js';
 import { openDatabase, runMigrations } from '../src/db.js';
 
@@ -277,6 +281,7 @@ describe('SQLite Schema Migrations (node:sqlite)', () => {
       expect.arrayContaining([
         'deleted_events',
         'deposit_address_pool',
+        'ecash_payments',
         'event_tags',
         'events',
         'invoices',
@@ -316,5 +321,106 @@ describe('SQLite Schema Migrations (node:sqlite)', () => {
     expect(remainingTags.c).toBe(0);
 
     db.close();
+  });
+});
+
+describe('SIP-0002 Scruple eCash Token Codec (scashA...)', () => {
+  const fedId = 'b5786e95336b32259468f7fd2ccf0dfed3619d51896bffcddd17a5f4f0028d5f';
+
+  it('encodes, decodes, and validates bearer tokens with BLAKE3 integrity checksum', () => {
+    const secret = new Uint8Array(32).fill(0x77);
+    const token = encodeScashToken({
+      fedId,
+      gatewayUrl: 'https://testmint.scruple.money',
+      memo: 'admission',
+      notes: [
+        {
+          treeId: 0,
+          leafIndex: 42,
+          amount: 5_000n,
+          secret,
+        },
+      ],
+    });
+
+    expect(token.startsWith('scashA')).toBe(true);
+    expect(extractScashToken(`pay: ${token} thanks`)).toBe(token);
+
+    const validated = validateBearerScashToken(token);
+    expect(validated.ok).toBe(true);
+    if (validated.ok) {
+      expect(validated.token.fedId).toBe(fedId);
+      expect(validated.token.gatewayUrl).toBe('https://testmint.scruple.money');
+      expect(validated.token.memo).toBe('admission');
+      expect(validated.token.totalAmountGrains).toBe(5_000n);
+      expect(validated.token.notes).toHaveLength(1);
+      expect(validated.token.nullifiers).toHaveLength(1);
+    }
+
+    // Tampered character fails BLAKE3 checksum
+    const tampered = token.slice(0, -1) + (token.endsWith('A') ? 'B' : 'A');
+    const bad = parseScashToken(tampered);
+    expect(bad.ok).toBe(false);
+  });
+
+  it('rejects locked tokens, mixed trees, duplicate leaves, duplicate nullifiers, and >4 notes', () => {
+    const s1 = new Uint8Array(32).fill(0x11);
+    const s2 = new Uint8Array(32).fill(0x22);
+
+    // Locked token (P2PK/HTLC)
+    const locked = encodeScashToken({
+      fedId,
+      gatewayUrl: 'https://testmint.scruple.money',
+      notes: [{ treeId: 0, leafIndex: 1, amount: 5_000, secret: s1, lockDesc: new Uint8Array([1, 2, 3]) }],
+    });
+    const lockedRes = validateBearerScashToken(locked);
+    expect(lockedRes.ok).toBe(false);
+    if (!lockedRes.ok) expect(lockedRes.code).toBe('ecash_locked_token_unsupported');
+
+    // Mixed treeId
+    const mixed = encodeScashToken({
+      fedId,
+      gatewayUrl: 'https://testmint.scruple.money',
+      notes: [
+        { treeId: 0, leafIndex: 1, amount: 2_500, secret: s1 },
+        { treeId: 1, leafIndex: 2, amount: 2_500, secret: s2 },
+      ],
+    });
+    expect(validateBearerScashToken(mixed).ok).toBe(false);
+
+    // Duplicate leafIndex
+    const dupLeaf = encodeScashToken({
+      fedId,
+      gatewayUrl: 'https://testmint.scruple.money',
+      notes: [
+        { treeId: 0, leafIndex: 1, amount: 2_500, secret: s1 },
+        { treeId: 0, leafIndex: 1, amount: 2_500, secret: s2 },
+      ],
+    });
+    expect(validateBearerScashToken(dupLeaf).ok).toBe(false);
+
+    // Duplicate nullifier (same secret + amount, different leafIndex)
+    const dupNf = encodeScashToken({
+      fedId,
+      gatewayUrl: 'https://testmint.scruple.money',
+      notes: [
+        { treeId: 0, leafIndex: 1, amount: 2_500, secret: s1 },
+        { treeId: 0, leafIndex: 2, amount: 2_500, secret: s1 },
+      ],
+    });
+    expect(validateBearerScashToken(dupNf).ok).toBe(false);
+
+    // More than 4 notes
+    const fiveNotes = encodeScashToken({
+      fedId,
+      gatewayUrl: 'https://testmint.scruple.money',
+      notes: Array.from({ length: 5 }, (_, i) => ({
+        treeId: 0,
+        leafIndex: i,
+        amount: 1_000,
+        secret: new Uint8Array(32).fill(0x30 + i),
+      })),
+    });
+    expect(validateBearerScashToken(fiveNotes).ok).toBe(false);
   });
 });
