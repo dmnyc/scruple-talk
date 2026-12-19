@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_events_created_at ON events(created_at DESC, id ASC);
-CREATE INDEX IF NOT EXISTS idx_events_kind_created ON events(kind, created_at DESC);
+DROP INDEX IF EXISTS idx_events_kind_created;
+CREATE INDEX IF NOT EXISTS idx_events_kind_created_id ON events(kind, created_at DESC, id ASC);
 CREATE INDEX IF NOT EXISTS idx_events_pubkey_kind ON events(pubkey, kind, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_events_addressable ON events(pubkey, kind, d_tag) WHERE d_tag IS NOT NULL;
 
@@ -115,6 +116,11 @@ CREATE TABLE IF NOT EXISTS ecash_payments (
 
 CREATE INDEX IF NOT EXISTS idx_ecash_payments_pubkey
   ON ecash_payments(pubkey, received_at DESC);
+
+CREATE TABLE IF NOT EXISTS server_kv (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 `;
 
 export function runMigrations(db: DatabaseSync): void {

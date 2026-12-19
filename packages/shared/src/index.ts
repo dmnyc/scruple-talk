@@ -5,3 +5,4 @@ export * from './scruple-address.js';
 export * from './ecash.js';
 export * from './payment.js';
 export * from './api.js';
+export * from './analytics.js';

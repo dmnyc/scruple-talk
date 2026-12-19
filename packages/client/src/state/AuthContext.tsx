@@ -10,6 +10,7 @@ import {
   type NostrSigner,
   type SignerMode,
 } from '../lib/signer';
+import { clearAnalyticsSession } from '../lib/analytics-client';
 import { profilePool } from '../lib/profile-pool';
 
 interface AuthContextValue {
@@ -81,6 +82,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setStatusMessage(null);
     setBunkerAuthUrl(null);
     clearSignerSession();
+    void clearAnalyticsSession();
     if (current) {
       try {
         await current.disconnect();

@@ -25,12 +25,35 @@ import {
   type RelayModuleConfig,
 } from '@scruple-talk/relay';
 import {
+  DEFAULT_FORUM_CATEGORIES,
   DEFAULT_MIN_PAYMENT_GRAINS_NUMBER,
   normalizePubkey,
   normalizeRelayUrl,
   type HttpHandler,
 } from '@scruple-talk/shared';
 import { openDatabase, type DatabaseSync } from '@scruple-talk/shared/db';
+import { AnalyticsService, createAnalyticsHttpHandler } from './analytics.js';
+import { AuthSessionService } from './auth-session.js';
+
+export {
+  AnalyticsService,
+  createAnalyticsHttpHandler,
+  type AnalyticsHttpHandlerOptions,
+} from './analytics.js';
+export {
+  AuthSessionService,
+  DEFAULT_AUTH_SKEW_SECONDS,
+  DEFAULT_CHALLENGE_TTL_SECONDS,
+  DEFAULT_MAX_ACTIVE_CHALLENGES,
+  DEFAULT_SESSION_TTL_SECONDS,
+  NIP98_HTTP_AUTH_KIND,
+  SESSION_COOKIE_NAME,
+  SESSION_HMAC_KV_KEY,
+  isHttpsRequest,
+  parseCookieHeader,
+  type AuthSessionServiceOptions,
+  type WhitelistedRequestAuthResult,
+} from './auth-session.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -325,6 +348,8 @@ export interface ScrupleTalkServerInstance {
   payment: PaymentModule;
   relay: RelayModule;
   blossom: BlossomModule | null;
+  analytics: AnalyticsService;
+  authSession: AuthSessionService;
   host: string;
   port: number;
   httpUrl: string;
@@ -510,6 +535,8 @@ export async function createScrupleTalkServer(
     options.relayOptions?.authWindowSeconds ??
     parseIntOrDefault(env.AUTH_WINDOW_SECONDS, 600);
 
+  const effectiveWhitelistStore = options.relayOptions?.whitelistStore ?? payment.store;
+
   const relay = createRelayModule({
     ...options.relayOptions,
     db,
@@ -517,7 +544,7 @@ export async function createScrupleTalkServer(
     additionalAllowedRelayUrls: allowedRelayUrls,
     wsPaths: options.relayOptions?.wsPaths ?? ['/', '/ws'],
     authWindowSeconds,
-    whitelistStore: options.relayOptions?.whitelistStore ?? payment.store,
+    whitelistStore: effectiveWhitelistStore,
     nip11: {
       name: env.RELAY_NAME?.trim() || 'Scruple Talk',
       description: env.RELAY_DESCRIPTION?.trim() || undefined,
@@ -528,6 +555,24 @@ export async function createScrupleTalkServer(
       admissionFeeGrains: requiredGrains,
       ...options.relayOptions?.nip11,
     },
+  });
+
+  const analyticsCategories = options.paymentOptions?.categories ?? DEFAULT_FORUM_CATEGORIES;
+  const analytics = new AnalyticsService(db, analyticsCategories);
+  relay.eventStore.addMutationListener(() => {
+    analytics.invalidate();
+  });
+
+  const authSession = new AuthSessionService({
+    db,
+    whitelistStore: effectiveWhitelistStore,
+    sessionSecret: env.SESSION_SECRET,
+    publicUrl: configuredPublicUrl,
+  });
+
+  const analyticsHttpHandler = createAnalyticsHttpHandler({
+    authSession,
+    analytics,
   });
 
   const blossom: BlossomModule | null = blossomEnabled
@@ -554,15 +599,19 @@ export async function createScrupleTalkServer(
     if (await relay.nip11Handler(req, res)) {
       return;
     }
-    // (b) Payment & config REST API (`/api/*`)
+    // (b) Auth session & whitelisted Analytics REST API (`/api/auth/*`, `/api/analytics/*`)
+    if (await analyticsHttpHandler(req, res)) {
+      return;
+    }
+    // (c) Payment & config REST API (`/api/*`)
     if (await payment.router(req, res)) {
       return;
     }
-    // (c) Blossom media server (BUD-01/BUD-02/BUD-11/BUD-12)
+    // (d) Blossom media server (BUD-01/BUD-02/BUD-11/BUD-12)
     if (blossom && (await blossom.handler(req, res))) {
       return;
     }
-    // (d) Built SPA client static files + history fallback
+    // (e) Built SPA client static files + history fallback
     await staticHandler(req, res);
   };
 
@@ -593,6 +642,8 @@ export async function createScrupleTalkServer(
     payment,
     relay,
     blossom,
+    analytics,
+    authSession,
     host,
     port: boundPort,
     httpUrl,

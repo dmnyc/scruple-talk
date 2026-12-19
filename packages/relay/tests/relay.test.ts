@@ -12,8 +12,10 @@ import {
   type UnsignedEventTemplate,
 } from '@scruple-talk/shared';
 import {
+  compileFilterToSql,
   PROTECTED_AUTHOR_MISMATCH_MESSAGE,
   PROTECTED_TAG_REQUIRED_MESSAGE,
+  SQLiteEventStore,
   SQLiteWhitelistStore,
   startStandaloneRelay,
   type StandaloneRelayInstance,
@@ -959,5 +961,153 @@ describe('@scruple-talk/relay — Exclusive Paid Nostr Relay', () => {
       limit: 1,
     });
     expect(eveLimited.map((e) => e.id)).toEqual([wrapForEve.id]);
+  });
+
+  it('uses idx_event_tags_lookup for tag filters, avoids temp B-tree sort on kind-only queries, preserves multi-tag AND & dedup, and fires mutation listeners', async () => {
+    const alice = createTestUser();
+    const bob = createTestUser();
+    const carol = createTestUser();
+    whitelistStore.seedPubkeys([alice.pk, bob.pk, carol.pk]);
+
+    // 1. EXPLAIN QUERY PLAN proof for single-tag, multi-tag, and kind-only queries
+    const singleTagCompiled = compileFilterToSql({
+      kinds: [NOSTR_KINDS.FORUM_REPLY],
+      '#E': ['a'.repeat(64)],
+      limit: 100,
+    });
+    expect(singleTagCompiled).not.toBeNull();
+    const singleTagPlan = instance.db
+      .prepare(`EXPLAIN QUERY PLAN ${singleTagCompiled!.sql}`)
+      .all(...singleTagCompiled!.params) as Array<{ detail: string }>;
+    const singleTagDetails = singleTagPlan.map((r) => r.detail);
+    expect(singleTagDetails[0]).toContain('idx_event_tags_lookup');
+    expect(singleTagDetails.some((d) => d.includes('idx_events_kind_created'))).toBe(false);
+
+    const multiTagCompiled = compileFilterToSql({
+      kinds: [NOSTR_KINDS.FORUM_REPLY],
+      '#E': ['a'.repeat(64)],
+      '#p': [alice.pk, bob.pk],
+      limit: 100,
+    });
+    expect(multiTagCompiled).not.toBeNull();
+    const multiTagPlan = instance.db
+      .prepare(`EXPLAIN QUERY PLAN ${multiTagCompiled!.sql}`)
+      .all(...multiTagCompiled!.params) as Array<{ detail: string }>;
+    const multiTagDetails = multiTagPlan.map((r) => r.detail);
+    expect(multiTagDetails.filter((d) => d.includes('idx_event_tags_lookup')).length).toBe(2);
+
+    const kindOnlyCompiled = compileFilterToSql({
+      kinds: [NOSTR_KINDS.FORUM_TOPIC],
+      limit: 50,
+    });
+    expect(kindOnlyCompiled).not.toBeNull();
+    const kindOnlyPlan = instance.db
+      .prepare(`EXPLAIN QUERY PLAN ${kindOnlyCompiled!.sql}`)
+      .all(...kindOnlyCompiled!.params) as Array<{ detail: string }>;
+    const kindOnlyDetails = kindOnlyPlan.map((r) => r.detail);
+    expect(kindOnlyDetails.some((d) => d.includes('idx_events_kind_created_id'))).toBe(true);
+    expect(kindOnlyDetails.some((d) => d.includes('TEMP B-TREE FOR ORDER BY'))).toBe(false);
+
+    // 2. Mutation listener fires ONLY after committed kind 11 | 1111 | 7 | 5 events
+    const mutatedIds: string[] = [];
+    const unsubscribe = instance.relayModule.eventStore.addMutationListener((ev) => {
+      mutatedIds.push(ev.id);
+    });
+
+    const { client: aliceWs, challenge: cA } = await connectClient();
+    expect((await aliceWs.authenticate(alice, instance.url, cA))[2]).toBe(true);
+
+    const now = Math.floor(Date.now() / 1000);
+    // kind 0 metadata should NOT trigger forum analytics mutation listener
+    const meta = alice.sign({
+      kind: NOSTR_KINDS.METADATA,
+      created_at: now - 50,
+      tags: [['-']],
+      content: JSON.stringify({ name: 'Alice' }),
+    });
+    expect((await aliceWs.publish(meta))[2]).toBe(true);
+    expect(mutatedIds).toEqual([]);
+
+    const topic = alice.sign(
+      buildTopicTemplate({
+        title: 'Multi-tag query test',
+        categorySlug: 'technical-talk',
+        content: 'Testing multi-tag joins and dedup.',
+        createdAt: now - 40,
+      }),
+    );
+    expect((await aliceWs.publish(topic))[2]).toBe(true);
+    expect(mutatedIds).toEqual([topic.id]);
+
+    // Duplicate topic should NOT fire mutation listener again
+    expect((await aliceWs.publish(topic))[2]).toBe(true);
+    expect(mutatedIds).toEqual([topic.id]);
+
+    // Reply mentioning BOTH bob and carol in `p` tags (tests DISTINCT dedup with multi-value #p + limit)
+    const replyBoth = alice.sign(
+      buildReplyTemplate({
+        topicId: topic.id,
+        topicAuthorPubkey: alice.pk,
+        parentId: topic.id,
+        parentAuthorPubkey: bob.pk,
+        parentKind: 11,
+        categorySlug: 'technical-talk',
+        relayUrl: instance.url,
+        content: 'Ping bob and carol',
+        extraTags: [['p', carol.pk]],
+        createdAt: now - 30,
+      }),
+    );
+    const replyCarolOnly = alice.sign(
+      buildReplyTemplate({
+        topicId: topic.id,
+        topicAuthorPubkey: alice.pk,
+        parentId: topic.id,
+        parentAuthorPubkey: carol.pk,
+        parentKind: 11,
+        categorySlug: 'technical-talk',
+        relayUrl: instance.url,
+        content: 'Ping carol only',
+        createdAt: now - 20,
+      }),
+    );
+    expect((await aliceWs.publish(replyBoth))[2]).toBe(true);
+    expect((await aliceWs.publish(replyCarolOnly))[2]).toBe(true);
+    expect(mutatedIds).toEqual([topic.id, replyBoth.id, replyCarolOnly.id]);
+
+    // Query with multi-tag AND (#E AND #p) + multiple #p values + limit: 2 -> returns both distinct replies once each
+    const matched = await aliceWs.query('q-multitag-dedup', {
+      kinds: [NOSTR_KINDS.FORUM_REPLY],
+      '#E': [topic.id],
+      '#p': [bob.pk, carol.pk],
+      limit: 2,
+    });
+    expect(matched.map((e) => e.id)).toEqual([replyCarolOnly.id, replyBoth.id]);
+
+    // Multi-tag AND where #E matches but #p only matches bob -> returns only replyBoth
+    const matchedBobOnly = await aliceWs.query('q-multitag-and', {
+      kinds: [NOSTR_KINDS.FORUM_REPLY],
+      '#E': [topic.id],
+      '#p': [bob.pk],
+    });
+    expect(matchedBobOnly.map((e) => e.id)).toEqual([replyBoth.id]);
+
+    // Direct store constructor option onEventMutated also works
+    const directNotified: string[] = [];
+    const altStore = new SQLiteEventStore(instance.db, {
+      onEventMutated: (ev) => directNotified.push(ev.id),
+    });
+    const delEvent = alice.sign(
+      buildDeletionTemplate({
+        targetIds: [replyCarolOnly.id],
+        targetKind: NOSTR_KINDS.FORUM_REPLY,
+        createdAt: now - 10,
+      }),
+    );
+    const res = altStore.saveEvent(delEvent);
+    expect(res.status).toBe('stored');
+    expect(directNotified).toEqual([delEvent.id]);
+
+    unsubscribe();
   });
 });

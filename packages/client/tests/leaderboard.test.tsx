@@ -1,10 +1,11 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_FORUM_CATEGORIES,
   NOSTR_KINDS,
+  type LeaderboardResponse,
   type NostrEvent,
   type ParsedReaction,
   type ParsedReply,
@@ -17,8 +18,24 @@ import {
   type LeaderboardEntry,
 } from '../src/lib/leaderboard';
 
+const ALICE = 'a'.repeat(64);
+const BOB = 'b'.repeat(64);
+const CAROL = 'c'.repeat(64);
+const DAVE = 'd'.repeat(64);
+const LURKER = 'e'.repeat(64);
+
+const mockSigner = {
+  mode: 'nip07' as const,
+  supportsNip44: true,
+  getPublicKey: vi.fn(async () => ALICE),
+  signEvent: vi.fn(),
+  nip44Encrypt: vi.fn(async () => ''),
+  nip44Decrypt: vi.fn(async () => ''),
+  disconnect: vi.fn(async () => {}),
+};
+
 const authState = {
-  signer: null as unknown,
+  signer: null as typeof mockSigner | null,
   mode: null as 'nip07' | 'nip46' | null,
   pubkey: null as string | null,
   npub: null as string | null,
@@ -49,27 +66,11 @@ const relayState = {
   publishSignedEvent: vi.fn(),
 };
 
-const forumState = {
-  topics: [] as ParsedTopic[],
-  topicsById: new Map<string, ParsedTopic>(),
-  repliesByTopicId: new Map<string, ParsedReply[]>(),
-  repliesById: new Map<string, ParsedReply>(),
-  reactionsByTargetId: new Map<string, ParsedReaction[]>(),
-  reactionsByAuthorPubkey: new Map<string, ParsedReaction[]>(),
-  postCountByAuthor: new Map<string, number>(),
-  deletedEventIds: new Set<string>(),
-  categorySummaries: [],
-  indexLoading: false,
-  totalTopics: 0,
-  totalReplies: 0,
-  getTopicsForCategory: () => [],
-  getAllTopicsWithStats: () => [],
-  createTopic: vi.fn(),
-  createReply: vi.fn(),
-  toggleReaction: vi.fn(),
-  deleteOwnEvent: vi.fn(),
-  ingestEvent: vi.fn(),
-};
+const fetchLeaderboardMock = vi.fn<
+  (signer: unknown, pubkey: string, signal?: AbortSignal) => Promise<LeaderboardResponse>
+>();
+
+const useProfileMock = vi.fn((_pubkey: string) => null);
 
 vi.mock('../src/state/AuthContext', () => ({
   useAuth: () => authState,
@@ -97,22 +98,17 @@ vi.mock('../src/state/ConfigContext', () => ({
   }),
 }));
 
-vi.mock('../src/state/ForumContext', () => ({
-  useForum: () => forumState,
+vi.mock('../src/lib/analytics-client', () => ({
+  fetchLeaderboard: (signer: unknown, pubkey: string, signal?: AbortSignal) =>
+    fetchLeaderboardMock(signer, pubkey, signal),
 }));
 
 vi.mock('../src/state/useProfile', () => ({
-  useProfile: () => null,
+  useProfile: (pubkey: string) => useProfileMock(pubkey),
   useHydrateProfiles: () => {},
 }));
 
 import { LeaderboardPage } from '../src/pages/LeaderboardPage';
-
-const ALICE = 'a'.repeat(64);
-const BOB = 'b'.repeat(64);
-const CAROL = 'c'.repeat(64);
-const DAVE = 'd'.repeat(64);
-const LURKER = 'e'.repeat(64);
 
 function makeRawEvent(id: string, pubkey: string, kind: number, createdAt: number): NostrEvent {
   return {
@@ -177,6 +173,49 @@ function makeReaction(
   };
 }
 
+function makeMockMatchMedia(matches: boolean): typeof window.matchMedia {
+  return vi.fn((query: string) => ({
+    matches,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(() => false),
+  }));
+}
+
+const SAMPLE_LEADERBOARD_ENTRIES: LeaderboardEntry[] = [
+  // Alice: earliest OG (100), 1 post (1T/0R), 1 reaction
+  {
+    pubkey: ALICE,
+    firstPostAt: 1_700_000_100,
+    topicCount: 1,
+    replyCount: 0,
+    postCount: 1,
+    reactionsReceived: 1,
+  },
+  // Bob: 2nd OG (200), 3 posts (0T/3R), 0 reactions
+  {
+    pubkey: BOB,
+    firstPostAt: 1_700_000_200,
+    topicCount: 0,
+    replyCount: 3,
+    postCount: 3,
+    reactionsReceived: 0,
+  },
+  // Carol: 3rd OG (300), 1 post (1T/0R), 3 reactions
+  {
+    pubkey: CAROL,
+    firstPostAt: 1_700_000_300,
+    topicCount: 1,
+    replyCount: 0,
+    postCount: 1,
+    reactionsReceived: 3,
+  },
+];
+
 describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
   it('returns empty array when there are no posts', () => {
     const reactions = new Map<string, ParsedReaction[]>([
@@ -201,7 +240,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
       makeReply('r-bob-3', BOB, 't-carol-1', 1700),
     ];
     const reactions = new Map<string, ParsedReaction[]>([
-      // Alice topic gets 👍 from Bob, duplicate 👍 from Bob (deduped), and 🔥 from Bob (distinct emoji counted)
       [
         't-alice-1',
         [
@@ -210,11 +248,8 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
           makeReaction('rx3', BOB, 't-alice-1', '🔥'),
         ],
       ],
-      // Alice reply gets ❤️ from Carol
       ['r-alice-0', [makeReaction('rx4', CAROL, 'r-alice-0', '❤️')]],
-      // Bob reply gets 1 reaction from Lurker
       ['r-bob-2', [makeReaction('rx5', LURKER, 'r-bob-2', '℈')]],
-      // Carol topic gets 4 distinct reactions (2 users x 2 emojis)
       [
         't-carol-1',
         [
@@ -224,7 +259,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
           makeReaction('rx9', LURKER, 't-carol-1', '⚡'),
         ],
       ],
-      // Deleted or unknown target must be ignored completely
       [
         'deleted-topic-999',
         [
@@ -246,7 +280,7 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
       topicCount: 1,
       replyCount: 1,
       postCount: 2,
-      reactionsReceived: 3, // 👍 + 🔥 on t-alice-1 (duplicate 👍 ignored) + ❤️ on r-alice-0
+      reactionsReceived: 3,
     });
     expect(byPk.get(BOB)).toEqual({
       pubkey: BOB,
@@ -265,7 +299,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
       reactionsReceived: 4,
     });
 
-    // Verify all 3 sort orders without mutating `entries`
     const snapshot = entries.map((e) => e.pubkey);
     expect(sortLeaderboardEntries(entries, 'og').map((e) => e.pubkey)).toEqual([ALICE, BOB, CAROL]);
     expect(sortLeaderboardEntries(entries, 'posts').map((e) => e.pubkey)).toEqual([
@@ -283,7 +316,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
 
   it('applies deterministic tie-breakers for og, posts, and reactions sorts', () => {
     const tied: LeaderboardEntry[] = [
-      // Same firstPostAt=1000, postCount=5, reactionsReceived=2 -> pubkey DAVE
       {
         pubkey: DAVE,
         firstPostAt: 1000,
@@ -292,7 +324,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
         postCount: 5,
         reactionsReceived: 2,
       },
-      // Same firstPostAt=1000, postCount=5, reactionsReceived=2 -> pubkey CAROL (beats DAVE by pubkey ASC)
       {
         pubkey: CAROL,
         firstPostAt: 1000,
@@ -301,7 +332,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
         postCount: 5,
         reactionsReceived: 2,
       },
-      // Same firstPostAt=1000, postCount=5, reactionsReceived=4 -> beats CAROL/DAVE on reactions
       {
         pubkey: BOB,
         firstPostAt: 1000,
@@ -310,7 +340,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
         postCount: 5,
         reactionsReceived: 4,
       },
-      // Same firstPostAt=1000, postCount=6, reactionsReceived=1 -> beats all on postCount for og & posts
       {
         pubkey: ALICE,
         firstPostAt: 1000,
@@ -321,7 +350,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
       },
     ];
 
-    // og: firstPostAt ASC -> postCount DESC -> reactionsReceived DESC -> pubkey ASC
     expect(sortLeaderboardEntries(tied, 'og').map((e) => e.pubkey)).toEqual([
       ALICE,
       BOB,
@@ -329,7 +357,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
       DAVE,
     ]);
 
-    // posts: postCount DESC -> reactionsReceived DESC -> firstPostAt ASC -> pubkey ASC
     expect(sortLeaderboardEntries(tied, 'posts').map((e) => e.pubkey)).toEqual([
       ALICE,
       BOB,
@@ -337,7 +364,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
       DAVE,
     ]);
 
-    // reactions: reactionsReceived DESC -> postCount DESC -> firstPostAt ASC -> pubkey ASC
     expect(sortLeaderboardEntries(tied, 'reactions').map((e) => e.pubkey)).toEqual([
       BOB,
       CAROL,
@@ -345,7 +371,6 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
       ALICE,
     ]);
 
-    // Tie on postCount & reactionsReceived -> earlier firstPostAt wins
     const dateTie: LeaderboardEntry[] = [
       {
         pubkey: ALICE,
@@ -383,20 +408,42 @@ describe('buildLeaderboardEntries & sortLeaderboardEntries', () => {
 });
 
 describe('LeaderboardPage component', () => {
+  const originalMatchMedia = typeof window !== 'undefined' ? window.matchMedia : undefined;
+
   beforeEach(() => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+      true;
+
+    authState.signer = null;
+    authState.pubkey = null;
     relayState.isWhitelistedConnected = false;
     relayState.isRestricted = false;
     relayState.subscribe.mockReset();
     relayState.subscribe.mockImplementation(() => () => {});
-    forumState.topics = [];
-    forumState.topicsById = new Map();
-    forumState.repliesById = new Map();
-    forumState.reactionsByTargetId = new Map();
-    forumState.indexLoading = false;
-    forumState.ingestEvent.mockReset();
+    fetchLeaderboardMock.mockReset();
+    useProfileMock.mockReset();
+    useProfileMock.mockReturnValue(null);
+
+    if (typeof window !== 'undefined') {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        configurable: true,
+        value: makeMockMatchMedia(false),
+      });
+    }
   });
 
-  it('renders RelayAccessDeclined when not whitelisted-connected', () => {
+  afterEach(() => {
+    if (typeof window !== 'undefined') {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        configurable: true,
+        value: originalMatchMedia,
+      });
+    }
+  });
+
+  it('renders RelayAccessDeclined when not whitelisted-connected and does not fetch analytics', () => {
     const html = renderToStaticMarkup(
       React.createElement(LeaderboardPage, {
         onNavigate: () => {},
@@ -407,41 +454,21 @@ describe('LeaderboardPage component', () => {
     expect(html).toContain('the leaderboards');
     expect(html).toContain('DECLINED');
     expect(html).not.toContain('data-testid="leaderboard-row"');
+    expect(fetchLeaderboardMock).not.toHaveBeenCalled();
   });
 
-  it('renders ranked members and interactively switches between OG, Most Posts, and Most Reactions', () => {
-    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
-      true;
-
+  it('shows loading state, renders ranked members from /api/analytics/leaderboard, switches all 3 sorts, and navigates on click', async () => {
     relayState.isWhitelistedConnected = true;
+    authState.signer = mockSigner;
+    authState.pubkey = ALICE;
 
-    const tAlice = makeTopic('t-a', ALICE, 1_700_000_100, 'Genesis Post');
-    const tCarol = makeTopic('t-c', CAROL, 1_700_000_300, 'Popular Post');
-    const rBob1 = makeReply('r-b1', BOB, 't-a', 1_700_000_200);
-    const rBob2 = makeReply('r-b2', BOB, 't-a', 1_700_000_210);
-    const rBob3 = makeReply('r-b3', BOB, 't-c', 1_700_000_220);
-
-    forumState.topics = [tAlice, tCarol];
-    forumState.topicsById = new Map([
-      [tAlice.id, tAlice],
-      [tCarol.id, tCarol],
-    ]);
-    forumState.repliesById = new Map([
-      [rBob1.id, rBob1],
-      [rBob2.id, rBob2],
-      [rBob3.id, rBob3],
-    ]);
-    forumState.reactionsByTargetId = new Map([
-      [tAlice.id, [makeReaction('rx1', BOB, tAlice.id, '👍')]],
-      [
-        tCarol.id,
-        [
-          makeReaction('rx2', ALICE, tCarol.id, '🔥'),
-          makeReaction('rx3', BOB, tCarol.id, '👍'),
-          makeReaction('rx4', DAVE, tCarol.id, '℈'),
-        ],
-      ],
-    ]);
+    let resolveFetch!: (res: LeaderboardResponse) => void;
+    fetchLeaderboardMock.mockImplementationOnce(
+      () =>
+        new Promise<LeaderboardResponse>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    );
 
     const onNavigate = vi.fn();
     const container = document.createElement('div');
@@ -449,7 +476,7 @@ describe('LeaderboardPage component', () => {
     const root = createRoot(container);
 
     try {
-      act(() => {
+      await act(async () => {
         root.render(
           React.createElement(LeaderboardPage, {
             onNavigate,
@@ -458,16 +485,35 @@ describe('LeaderboardPage component', () => {
         );
       });
 
+      // Loading state shown while request is pending
+      expect(container.querySelector('[data-testid="leaderboard-loading"]')).not.toBeNull();
+      expect(container.querySelector('[data-testid="leaderboard-loading-badge"]')).not.toBeNull();
+      expect(fetchLeaderboardMock).toHaveBeenCalledTimes(1);
+      expect(fetchLeaderboardMock.mock.calls[0]?.[0]).toBe(mockSigner);
+      expect(fetchLeaderboardMock.mock.calls[0]?.[1]).toBe(ALICE);
+      expect(relayState.subscribe).not.toHaveBeenCalled();
+
+      // Resolve API response
+      await act(async () => {
+        resolveFetch({
+          entries: SAMPLE_LEADERBOARD_ENTRIES,
+          computedAt: 1_700_005_000,
+        });
+      });
+
       const getRowPubkeys = () =>
         Array.from(container.querySelectorAll('[data-testid="leaderboard-row"]')).map((el) =>
           el.getAttribute('data-pubkey'),
         );
 
-      // Default sort: Oldest OG (Alice t=100, Bob t=200, Carol t=300)
-      expect(getRowPubkeys()).toEqual([ALICE, BOB, CAROL]);
-      expect(relayState.subscribe).not.toHaveBeenCalled();
+      // Desktop mode mounts ONLY table rows, not mobile cards
+      expect(container.querySelector('[data-testid="leaderboard-loading"]')).toBeNull();
+      expect(container.querySelectorAll('[data-testid="leaderboard-mobile-card"]')).toHaveLength(0);
 
-      // Switch to Most Posts (Bob 3, Alice 1 [1 rx], Carol 1 [3 rx] -> Bob, Carol, Alice)
+      // Default sort: Oldest OG (Alice 100, Bob 200, Carol 300)
+      expect(getRowPubkeys()).toEqual([ALICE, BOB, CAROL]);
+
+      // Switch to Most Posts (Bob 3, Carol 1 [3 rx], Alice 1 [1 rx])
       const postsTab = container.querySelector(
         '[data-testid="leaderboard-sort-posts"]',
       ) as HTMLButtonElement;
@@ -487,6 +533,20 @@ describe('LeaderboardPage component', () => {
       expect(reactionsTab.getAttribute('aria-selected')).toBe('true');
       expect(getRowPubkeys()).toEqual([CAROL, ALICE, BOB]);
 
+      // Switch back to Oldest OG
+      const ogTab = container.querySelector(
+        '[data-testid="leaderboard-sort-og"]',
+      ) as HTMLButtonElement;
+      act(() => {
+        ogTab.click();
+      });
+      expect(ogTab.getAttribute('aria-selected')).toBe('true');
+      expect(getRowPubkeys()).toEqual([ALICE, BOB, CAROL]);
+
+      // Sorting is pure client-side — still only 1 API call total and 0 WebSocket subscriptions
+      expect(fetchLeaderboardMock).toHaveBeenCalledTimes(1);
+      expect(relayState.subscribe).not.toHaveBeenCalled();
+
       // Clicking a row navigates to that member's profile
       const firstRow = container.querySelector(
         '[data-testid="leaderboard-row"]',
@@ -494,7 +554,107 @@ describe('LeaderboardPage component', () => {
       act(() => {
         firstRow.click();
       });
-      expect(onNavigate).toHaveBeenCalledWith(`/u/${CAROL}`);
+      expect(onNavigate).toHaveBeenCalledWith(`/u/${ALICE}`);
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('displays an error banner with Retry button on API failure and recovers on retry', async () => {
+    relayState.isWhitelistedConnected = true;
+    authState.signer = mockSigner;
+    authState.pubkey = ALICE;
+
+    fetchLeaderboardMock
+      .mockRejectedValueOnce(new Error('Analytics service temporarily unavailable'))
+      .mockResolvedValueOnce({
+        entries: SAMPLE_LEADERBOARD_ENTRIES,
+        computedAt: 1_700_005_000,
+      });
+
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(LeaderboardPage, {
+            onNavigate: () => {},
+            onOpenAuth: () => {},
+          }),
+        );
+      });
+
+      const errEl = container.querySelector('[data-testid="leaderboard-error"]');
+      expect(errEl).not.toBeNull();
+      expect(errEl?.textContent).toContain('Analytics service temporarily unavailable');
+      expect(container.textContent).not.toContain('No members have filed posts');
+
+      const retryBtn = container.querySelector(
+        '[data-testid="leaderboard-retry"]',
+      ) as HTMLButtonElement;
+      expect(retryBtn).not.toBeNull();
+
+      await act(async () => {
+        retryBtn.click();
+      });
+
+      expect(fetchLeaderboardMock).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('[data-testid="leaderboard-error"]')).toBeNull();
+      expect(container.querySelectorAll('[data-testid="leaderboard-row"]')).toHaveLength(3);
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
+  it('mounts only mobile cards on mobile viewports without double-mounting desktop rows', async () => {
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      configurable: true,
+      value: makeMockMatchMedia(true),
+    });
+
+    relayState.isWhitelistedConnected = true;
+    authState.signer = mockSigner;
+    authState.pubkey = ALICE;
+
+    fetchLeaderboardMock.mockResolvedValueOnce({
+      entries: SAMPLE_LEADERBOARD_ENTRIES,
+      computedAt: 1_700_005_000,
+    });
+
+    const onNavigate = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root.render(
+          React.createElement(LeaderboardPage, {
+            onNavigate,
+            onOpenAuth: () => {},
+          }),
+        );
+      });
+
+      expect(container.querySelectorAll('[data-testid="leaderboard-row"]')).toHaveLength(0);
+      const mobileCards = container.querySelectorAll('[data-testid="leaderboard-mobile-card"]');
+      expect(mobileCards).toHaveLength(3);
+      // Exactly 1 useProfile call per member (3), never 2xM (6)
+      expect(useProfileMock).toHaveBeenCalledTimes(3);
+
+      act(() => {
+        (mobileCards[0] as HTMLDivElement).click();
+      });
+      expect(onNavigate).toHaveBeenCalledWith(`/u/${ALICE}`);
     } finally {
       act(() => {
         root.unmount();

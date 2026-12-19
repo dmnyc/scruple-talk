@@ -1,3 +1,4 @@
+import type { StatementSync } from 'node:sqlite';
 import {
   normalizePubkey,
   type AllocatedDepositAddress,
@@ -236,6 +237,7 @@ function mapEcashPaymentRow(row: EcashPaymentRow): EcashPaymentRecord {
 
 export class PaymentStore implements WhitelistStore {
   private readonly db: DatabaseSync;
+  private stmtIsWhitelisted: StatementSync | null = null;
 
   constructor(db: DatabaseSync) {
     this.db = db;
@@ -724,9 +726,12 @@ export class PaymentStore implements WhitelistStore {
   isWhitelisted(pubkey: string): boolean {
     const normalized = pubkey.trim().toLowerCase();
     if (!normalized) return false;
-    const row = this.db
-      .prepare('SELECT 1 AS ok FROM whitelist WHERE pubkey = ? LIMIT 1')
-      .get(normalized) as { ok: number } | undefined;
+    if (!this.stmtIsWhitelisted) {
+      this.stmtIsWhitelisted = this.db.prepare(
+        'SELECT 1 AS ok FROM whitelist WHERE pubkey = ? LIMIT 1',
+      );
+    }
+    const row = this.stmtIsWhitelisted.get(normalized) as { ok: number } | undefined;
     return row !== undefined;
   }
 

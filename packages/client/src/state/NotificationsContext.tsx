@@ -52,6 +52,7 @@ export interface NotificationReadState {
 const NOTIF_READ_STORAGE_PREFIX = 'scruple-talk:notif-read:v1:';
 const MAX_PERSISTED_READ_IDS = 500;
 const MAX_MISSING_TOPICS_PER_REQ = 200;
+const NOTIF_TOPICS_DEBOUNCE_MS = 80;
 
 export function notifReadStorageKey(pubkey: string): string {
   return `${NOTIF_READ_STORAGE_PREFIX}${pubkey}`;
@@ -166,6 +167,65 @@ export function isReplyNotificationForUser({
   if (parentReply && parentReply.pubkey === myPubkey) return true;
 
   return false;
+}
+
+export interface CollectMissingNotificationTopicIdsInput {
+  myPubkey: string | null;
+  replies: Iterable<ParsedReply>;
+  topicsById: ReadonlyMap<string, ParsedTopic>;
+  repliesById: ReadonlyMap<string, ParsedReply>;
+  deletedEventIds?: ReadonlySet<string>;
+  alreadyRequestedIds?: ReadonlySet<string>;
+  maxIds?: number;
+}
+
+/**
+ * Pure helper selecting missing topic IDs needed to display titles for reply notifications
+ * belonging to `myPubkey`, excluding already-loaded and already-requested topic IDs.
+ */
+export function collectMissingNotificationTopicIds({
+  myPubkey,
+  replies,
+  topicsById,
+  repliesById,
+  deletedEventIds,
+  alreadyRequestedIds,
+  maxIds = MAX_MISSING_TOPICS_PER_REQ,
+}: CollectMissingNotificationTopicIdsInput): string[] {
+  if (!myPubkey) return [];
+  const ids: string[] = [];
+  const seen = new Set<string>();
+
+  for (const reply of replies) {
+    if (topicsById.has(reply.topicId)) continue;
+    if (seen.has(reply.topicId)) continue;
+    if (alreadyRequestedIds?.has(reply.topicId)) continue;
+
+    const isDeleted = deletedEventIds?.has(reply.id) ?? false;
+    const parentReply =
+      reply.parentId && reply.parentId !== reply.topicId
+        ? (repliesById.get(reply.parentId) ?? null)
+        : null;
+
+    if (
+      !isReplyNotificationForUser({
+        reply,
+        myPubkey,
+        topic: null,
+        parentReply,
+        isDeleted,
+      })
+    ) {
+      continue;
+    }
+
+    seen.add(reply.topicId);
+    ids.push(reply.topicId);
+    if (ids.length >= maxIds) break;
+  }
+
+  ids.sort();
+  return ids;
 }
 
 function summarizePreview(content: string): string {
@@ -301,27 +361,51 @@ const NotificationsContext = createContext<NotificationsContextValue | null>(nul
 export function NotificationsProvider({ children }: { children: ReactNode }): ReactElement {
   const { pubkey } = useAuth();
   const { isWhitelistedConnected, subscribe } = useRelay();
-  const { topicsById, repliesById, deletedEventIds, ingestEvent } = useForum();
+  const { topicsById, repliesById, deletedEventIds, indexLoading, ingestEvent } = useForum();
   const { messagesByPeer, unreadDmIds, markConversationRead } = useMessages();
 
   const [readState, setReadState] = useState<NotificationReadState>(() =>
     loadNotificationReadState(pubkey),
   );
+  const [notifRepliesReady, setNotifRepliesReady] = useState(false);
 
   const pubkeyRef = useRef(pubkey);
   pubkeyRef.current = pubkey;
+  const topicsByIdRef = useRef(topicsById);
+  topicsByIdRef.current = topicsById;
+
+  const requestedTopicIdsRef = useRef<Set<string>>(new Set());
+  const activeTopicUnsubsRef = useRef<Set<() => void>>(new Set());
+  const topicReqSeqRef = useRef(0);
 
   // Reset immediately on sign-out or account switch
   useEffect(() => {
     setReadState(loadNotificationReadState(pubkey));
   }, [pubkey]);
 
+  // Reset requested missing-topic tracking and close any in-flight one-shot topic
+  // fetches on logout, account switch, disconnect, or unmount.
+  useEffect(() => {
+    requestedTopicIdsRef.current.clear();
+    return () => {
+      for (const unsub of activeTopicUnsubsRef.current) {
+        unsub();
+      }
+      activeTopicUnsubsRef.current.clear();
+      requestedTopicIdsRef.current.clear();
+    };
+  }, [pubkey, isWhitelistedConnected]);
+
   // Targeted subscription for replies referencing this user via NIP-22 #P or #p tags.
   // Feeds directly into ForumContext.ingestEvent so ForumContext's NIP-09 author-only
   // deletion tracking applies uniformly and live-deleted replies can never resurrect.
   useEffect(() => {
-    if (!pubkey || !isWhitelistedConnected) return;
+    if (!pubkey || !isWhitelistedConnected) {
+      setNotifRepliesReady(false);
+      return;
+    }
 
+    setNotifRepliesReady(false);
     const unsub = subscribe(
       'notif-replies',
       [
@@ -332,6 +416,12 @@ export function NotificationsProvider({ children }: { children: ReactNode }): Re
         onEvent: (ev) => {
           ingestEvent(ev);
         },
+        onEose: () => {
+          setNotifRepliesReady(true);
+        },
+        onClosed: () => {
+          setNotifRepliesReady(true);
+        },
       },
     );
 
@@ -340,37 +430,78 @@ export function NotificationsProvider({ children }: { children: ReactNode }): Re
     };
   }, [pubkey, isWhitelistedConnected, subscribe, ingestEvent]);
 
-  // Fetch topic titles for any older thread referenced by a notification reply
-  const missingTopicIds = useMemo(() => {
-    if (!pubkey) return '';
-    const ids: string[] = [];
-    const seen = new Set<string>();
-    for (const reply of repliesById.values()) {
-      if (reply.pubkey === pubkey) continue;
-      if (!topicsById.has(reply.topicId) && !seen.has(reply.topicId)) {
-        seen.add(reply.topicId);
-        ids.push(reply.topicId);
-        if (ids.length >= MAX_MISSING_TOPICS_PER_REQ) break;
-      }
-    }
-    ids.sort();
-    return ids.join(',');
-  }, [pubkey, repliesById, topicsById]);
-
+  // One-shot fetch of missing topic titles ONLY for replies that notify the signed-in user,
+  // waiting until forum-index and notif-replies have finished initial EOSE streaming and
+  // requesting each missing topic ID at most once per session (so deleted topics never loop).
   useEffect(() => {
-    if (!pubkey || !isWhitelistedConnected || !missingTopicIds) return;
-    const ids = missingTopicIds.split(',');
-    const unsub = subscribe(
-      'notif-topics',
-      [{ ids, kinds: [NOSTR_KINDS.FORUM_TOPIC] }],
-      {
-        onEvent: (ev) => ingestEvent(ev),
-      },
-    );
+    if (!pubkey || !isWhitelistedConnected || indexLoading || !notifRepliesReady) return;
+
+    const toRequest = collectMissingNotificationTopicIds({
+      myPubkey: pubkey,
+      replies: repliesById.values(),
+      topicsById,
+      repliesById,
+      deletedEventIds,
+      alreadyRequestedIds: requestedTopicIdsRef.current,
+      maxIds: MAX_MISSING_TOPICS_PER_REQ,
+    });
+    if (toRequest.length === 0) return;
+
+    const timer = setTimeout(() => {
+      const freshIds = toRequest.filter(
+        (id) => !requestedTopicIdsRef.current.has(id) && !topicsByIdRef.current.has(id),
+      );
+      if (freshIds.length === 0) return;
+
+      for (const id of freshIds) {
+        requestedTopicIdsRef.current.add(id);
+      }
+
+      const subId = `notif-topics-${++topicReqSeqRef.current}`;
+      let finished = false;
+      let unsub: (() => void) | null = null;
+      const closeSub = () => {
+        finished = true;
+        if (unsub) {
+          activeTopicUnsubsRef.current.delete(unsub);
+          const fn = unsub;
+          unsub = null;
+          fn();
+        }
+      };
+
+      unsub = subscribe(
+        subId,
+        [{ ids: freshIds, kinds: [NOSTR_KINDS.FORUM_TOPIC] }],
+        {
+          onEvent: (ev) => ingestEvent(ev),
+          onEose: closeSub,
+          onClosed: closeSub,
+        },
+      );
+
+      if (finished) {
+        unsub();
+        unsub = null;
+      } else {
+        activeTopicUnsubsRef.current.add(unsub);
+      }
+    }, NOTIF_TOPICS_DEBOUNCE_MS);
+
     return () => {
-      unsub();
+      clearTimeout(timer);
     };
-  }, [pubkey, isWhitelistedConnected, missingTopicIds, subscribe, ingestEvent]);
+  }, [
+    pubkey,
+    isWhitelistedConnected,
+    indexLoading,
+    notifRepliesReady,
+    repliesById,
+    topicsById,
+    deletedEventIds,
+    subscribe,
+    ingestEvent,
+  ]);
 
   const notifications = useMemo(
     () =>

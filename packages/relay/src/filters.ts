@@ -223,6 +223,7 @@ export function compileFilterToSql(
     params.push(filter.until);
   }
 
+  const tagFilters: Array<{ tagName: string; values: string[] }> = [];
   for (const [key, wantedValues] of Object.entries(filter)) {
     if (!SINGLE_LETTER_TAG_FILTER_RE.test(key) || wantedValues === undefined) {
       continue;
@@ -230,17 +231,36 @@ export function compileFilterToSql(
     if (!Array.isArray(wantedValues) || wantedValues.length === 0) {
       return null;
     }
-    const tagName = key.slice(1);
-    const placeholders = wantedValues.map(() => '?').join(', ');
-    conditions.push(
-      `EXISTS (SELECT 1 FROM event_tags et WHERE et.event_id = e.id AND et.tag_name COLLATE BINARY = ? AND et.tag_value COLLATE BINARY IN (${placeholders}))`,
-    );
-    params.push(tagName, ...wantedValues);
+    tagFilters.push({ tagName: key.slice(1), values: wantedValues });
   }
 
-  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-  const sql = `SELECT e.id, e.created_at, e.raw_json FROM events e ${whereClause} ORDER BY e.created_at DESC, e.id ASC LIMIT ?`;
-  params.push(effectiveLimit);
+  if (tagFilters.length === 0) {
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const sql = `SELECT e.id, e.kind, e.created_at, e.raw_json FROM events e ${whereClause} ORDER BY e.created_at DESC, e.id ASC LIMIT ?`;
+    params.push(effectiveLimit);
+    return { sql, params };
+  }
 
-  return { sql, params };
+  const joins: string[] = [];
+  const tagConditions: string[] = [];
+  const tagParams: SQLInputValue[] = [];
+
+  tagFilters.forEach((tf, idx) => {
+    const alias = `et${idx}`;
+    if (idx > 0) {
+      joins.push(`INNER JOIN event_tags ${alias} ON ${alias}.event_id = e.id`);
+    }
+    const placeholders = tf.values.map(() => '?').join(', ');
+    tagConditions.push(
+      `${alias}.tag_name COLLATE BINARY = ? AND ${alias}.tag_value COLLATE BINARY IN (${placeholders})`,
+    );
+    tagParams.push(tf.tagName, ...tf.values);
+  });
+
+  const allConditions = [...tagConditions, ...conditions];
+  const allParams: SQLInputValue[] = [...tagParams, ...params, effectiveLimit];
+  const joinSql = joins.length > 0 ? ` ${joins.join(' ')}` : '';
+  const sql = `SELECT DISTINCT e.id, e.kind, e.created_at, e.raw_json FROM event_tags et0 INNER JOIN events e ON e.id = et0.event_id${joinSql} WHERE ${allConditions.join(' AND ')} ORDER BY e.created_at DESC, e.id ASC LIMIT ?`;
+
+  return { sql, params: allParams };
 }

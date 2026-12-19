@@ -14,6 +14,26 @@ const HIT_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const MISS_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const BATCH_DEBOUNCE_MS = 100;
 const QUERY_TIMEOUT_MS = 4000;
+const STORAGE_PERSIST_DEBOUNCE_MS = 500;
+
+function profilesEqual(
+  a: UserProfile | null | undefined,
+  b: UserProfile | null | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.pubkey === b.pubkey &&
+    a.npub === b.npub &&
+    a.name === b.name &&
+    a.displayName === b.displayName &&
+    a.picture === b.picture &&
+    a.nip05 === b.nip05 &&
+    a.about === b.about &&
+    a.lud16 === b.lud16 &&
+    a.updatedAt === b.updatedAt
+  );
+}
 
 interface CachedProfileEntry {
   profile: UserProfile | null;
@@ -130,10 +150,17 @@ export class ProfilePool {
   private readonly inflight = new Set<string>();
   private readonly pendingQueue = new Set<string>();
   private readonly listeners = new Set<() => void>();
+  private readonly pubkeyListeners = new Map<string, Set<() => void>>();
   private batchTimer: ReturnType<typeof setTimeout> | null = null;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastPersistedAt = 0;
+  private pagehideBound = false;
   private pool: SimplePool | null = null;
   private readonly customFetcher?: ProfileFetcher;
   private readonly storageKey: string;
+  private readonly handlePageHide = (): void => {
+    this.flushPersist();
+  };
 
   constructor(options?: {
     relays?: readonly string[];
@@ -164,8 +191,47 @@ export class ProfilePool {
     };
   }
 
-  private notify(): void {
-    for (const listener of this.listeners) {
+  subscribePubkey(pubkeyInput: string, listener: () => void): () => void {
+    const pubkey = normalizePubkey(pubkeyInput);
+    if (!pubkey) return () => {};
+    let set = this.pubkeyListeners.get(pubkey);
+    if (!set) {
+      set = new Set();
+      this.pubkeyListeners.set(pubkey, set);
+    }
+    set.add(listener);
+    return () => {
+      const current = this.pubkeyListeners.get(pubkey);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) {
+        this.pubkeyListeners.delete(pubkey);
+      }
+    };
+  }
+
+  private notify(changedPubkeys?: Iterable<string>): void {
+    if (changedPubkeys) {
+      const notified = new Set<() => void>();
+      for (const pk of changedPubkeys) {
+        const set = this.pubkeyListeners.get(pk);
+        if (!set) continue;
+        for (const listener of Array.from(set)) {
+          if (!notified.has(listener)) {
+            notified.add(listener);
+            listener();
+          }
+        }
+      }
+    } else {
+      for (const set of Array.from(this.pubkeyListeners.values())) {
+        for (const listener of Array.from(set)) {
+          listener();
+        }
+      }
+    }
+
+    for (const listener of Array.from(this.listeners)) {
       listener();
     }
   }
@@ -193,13 +259,18 @@ export class ProfilePool {
 
   /** Directly inject a parsed profile (useful for tests or relay-provided metadata). */
   setProfile(profile: UserProfile, nowMs = Date.now()): void {
-    const existing = this.cache.get(profile.pubkey);
-    if (existing?.profile && existing.profile.updatedAt > profile.updatedAt) {
+    const pubkey = normalizePubkey(profile.pubkey) ?? profile.pubkey;
+    const normalized = pubkey === profile.pubkey ? profile : { ...profile, pubkey };
+    const existing = this.cache.get(pubkey);
+    if (existing?.profile && existing.profile.updatedAt > normalized.updatedAt) {
       return;
     }
-    this.cache.set(profile.pubkey, { profile, fetchedAt: nowMs });
-    this.persistToStorage();
-    this.notify();
+    const changed = !profilesEqual(existing?.profile ?? null, normalized);
+    this.cache.set(pubkey, { profile: normalized, fetchedAt: nowMs });
+    this.schedulePersist();
+    if (changed) {
+      this.notify([pubkey]);
+    }
   }
 
   /** Queue one or more pubkeys for debounced external relay kind:0 hydration. */
@@ -252,23 +323,32 @@ export class ProfilePool {
       }
 
       const now = Date.now();
+      const changedPubkeys: string[] = [];
       for (const pk of batch) {
         const ev = newestByPubkey.get(pk);
         const parsed = ev ? parseKind0Profile(ev) : null;
         const existing = this.cache.get(pk);
+        const prevProfile = existing?.profile ?? null;
+        let nextProfile: UserProfile | null;
         if (parsed) {
-          if (!existing?.profile || parsed.updatedAt >= existing.profile.updatedAt) {
-            this.cache.set(pk, { profile: parsed, fetchedAt: now });
+          if (!prevProfile || parsed.updatedAt >= prevProfile.updatedAt) {
+            nextProfile = parsed;
           } else {
-            this.cache.set(pk, { profile: existing.profile, fetchedAt: now });
+            nextProfile = prevProfile;
           }
         } else {
-          this.cache.set(pk, { profile: existing?.profile ?? null, fetchedAt: now });
+          nextProfile = prevProfile;
+        }
+        this.cache.set(pk, { profile: nextProfile, fetchedAt: now });
+        if (!profilesEqual(prevProfile, nextProfile)) {
+          changedPubkeys.push(pk);
         }
       }
 
-      this.persistToStorage();
-      this.notify();
+      this.schedulePersist();
+      if (changedPubkeys.length > 0) {
+        this.notify(changedPubkeys);
+      }
     } catch {
       // Never block UI on external relay failure; cache short miss TTL
       const now = Date.now();
@@ -276,7 +356,6 @@ export class ProfilePool {
         const existing = this.cache.get(pk);
         this.cache.set(pk, { profile: existing?.profile ?? null, fetchedAt: now });
       }
-      this.notify();
     } finally {
       for (const pk of batch) {
         this.inflight.delete(pk);
@@ -329,8 +408,57 @@ export class ProfilePool {
     }
   }
 
+  private bindPageHide(): void {
+    if (this.pagehideBound) return;
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', this.handlePageHide);
+      this.pagehideBound = true;
+    }
+  }
+
+  private unbindPageHide(): void {
+    if (!this.pagehideBound) return;
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('pagehide', this.handlePageHide);
+    }
+    this.pagehideBound = false;
+  }
+
+  private schedulePersist(): void {
+    if (typeof window === 'undefined') return;
+    const now = Date.now();
+    if (
+      this.persistTimer === null &&
+      (this.lastPersistedAt === 0 || now - this.lastPersistedAt >= STORAGE_PERSIST_DEBOUNCE_MS)
+    ) {
+      this.persistToStorage();
+      return;
+    }
+
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+    }
+    this.bindPageHide();
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.unbindPageHide();
+      this.persistToStorage();
+    }, STORAGE_PERSIST_DEBOUNCE_MS);
+  }
+
+  /** Immediately flush any pending debounced localStorage persistence. */
+  flushPersist(): void {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+      this.unbindPageHide();
+      this.persistToStorage();
+    }
+  }
+
   private persistToStorage(): void {
     if (typeof window === 'undefined') return;
+    this.lastPersistedAt = Date.now();
     try {
       const obj: Record<string, CachedProfileEntry> = {};
       let count = 0;
@@ -346,6 +474,12 @@ export class ProfilePool {
   }
 
   clearCache(): void {
+    if (this.persistTimer !== null) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    this.unbindPageHide();
+    this.lastPersistedAt = 0;
     this.cache.clear();
     if (typeof window !== 'undefined') {
       try {

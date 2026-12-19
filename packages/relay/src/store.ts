@@ -43,9 +43,30 @@ interface TargetEventRow {
 
 interface RawEventRow {
   id: string;
+  kind: number;
   created_at: number;
   raw_json: string;
 }
+
+export interface RawStoredEvent {
+  id: string;
+  kind: number;
+  created_at: number;
+  raw_json: string;
+}
+
+export type EventMutationListener = (event: NostrEvent) => void;
+
+export interface SQLiteEventStoreOptions {
+  onEventMutated?: EventMutationListener;
+}
+
+const MUTATION_TRACKED_KINDS = new Set<number>([
+  NOSTR_KINDS.FORUM_TOPIC,
+  NOSTR_KINDS.FORUM_REPLY,
+  NOSTR_KINDS.REACTION,
+  NOSTR_KINDS.DELETION,
+]);
 
 /**
  * Determine if `incoming` strictly beats `existing` per NIP-01 replaceable rules:
@@ -85,9 +106,13 @@ export class SQLiteEventStore {
   private readonly stmtDeleteEventById: StatementSync;
   private readonly stmtInsertTombstone: StatementSync;
   private readonly stmtCountEvents: StatementSync;
+  private readonly mutationListeners = new Set<EventMutationListener>();
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, options?: SQLiteEventStoreOptions) {
     this.db = db;
+    if (options?.onEventMutated) {
+      this.mutationListeners.add(options.onEventMutated);
+    }
     this.stmtHasEvent = db.prepare('SELECT 1 AS found FROM events WHERE id = ? LIMIT 1');
     this.stmtGetRawById = db.prepare('SELECT raw_json FROM events WHERE id = ? LIMIT 1');
     this.stmtGetTargetById = db.prepare(
@@ -127,6 +152,30 @@ export class SQLiteEventStore {
        VALUES (?, ?, ?, ?)`,
     );
     this.stmtCountEvents = db.prepare('SELECT COUNT(*) AS cnt FROM events');
+  }
+
+  /**
+   * Register a callback invoked after `saveEvent()` commits a new forum/analytics-affecting
+   * event (`kind: 11 | 1111 | 7 | 5`). Returns an unsubscribe function.
+   */
+  addMutationListener(listener: EventMutationListener): () => void {
+    this.mutationListeners.add(listener);
+    return () => {
+      this.mutationListeners.delete(listener);
+    };
+  }
+
+  private notifyMutationListeners(event: NostrEvent): void {
+    if (this.mutationListeners.size === 0 || !MUTATION_TRACKED_KINDS.has(event.kind)) {
+      return;
+    }
+    for (const listener of this.mutationListeners) {
+      try {
+        listener(event);
+      } catch {
+        // Keep relay storage isolated from downstream listener failures
+      }
+    }
   }
 
   saveEvent(event: NostrEvent): StoreEventResult {
@@ -267,6 +316,7 @@ export class SQLiteEventStore {
       }
 
       this.db.exec('COMMIT');
+      this.notifyMutationListeners(event);
       return { status: 'stored', event, deletedIds };
     } catch (err) {
       this.db.exec('ROLLBACK');
@@ -276,13 +326,13 @@ export class SQLiteEventStore {
 
   /**
    * Execute NIP-01 filters (logical OR across filters), deduplicate by event `id`,
-   * and return events ordered by `created_at DESC, id ASC`.
+   * and return raw stored rows ordered by `created_at DESC, id ASC`.
    */
-  queryEvents(
+  queryRawEvents(
     filters: readonly NostrFilter[],
     maxLimit = DEFAULT_RELAY_LIMITS.max_limit,
-  ): NostrEvent[] {
-    const byId = new Map<string, NostrEvent>();
+  ): RawStoredEvent[] {
+    const byId = new Map<string, RawStoredEvent>();
 
     for (const filter of filters) {
       const compiled = compileFilterToSql(filter, maxLimit);
@@ -292,7 +342,12 @@ export class SQLiteEventStore {
       const rows = stmt.all(...compiled.params) as unknown as RawEventRow[];
       for (const row of rows) {
         if (!byId.has(row.id)) {
-          byId.set(row.id, JSON.parse(row.raw_json) as NostrEvent);
+          byId.set(row.id, {
+            id: row.id,
+            kind: Number(row.kind),
+            created_at: Number(row.created_at),
+            raw_json: row.raw_json,
+          });
         }
       }
     }
@@ -305,6 +360,19 @@ export class SQLiteEventStore {
       return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
     return events;
+  }
+
+  /**
+   * Execute NIP-01 filters (logical OR across filters), deduplicate by event `id`,
+   * and return events ordered by `created_at DESC, id ASC`.
+   */
+  queryEvents(
+    filters: readonly NostrFilter[],
+    maxLimit = DEFAULT_RELAY_LIMITS.max_limit,
+  ): NostrEvent[] {
+    return this.queryRawEvents(filters, maxLimit).map(
+      (row) => JSON.parse(row.raw_json) as NostrEvent,
+    );
   }
 
   getEventById(id: string): NostrEvent | null {

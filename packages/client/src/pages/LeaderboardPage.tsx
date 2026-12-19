@@ -1,18 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { NOSTR_KINDS, truncateNpub, type NostrEvent } from '@scruple-talk/shared';
+import React, { useEffect, useMemo, useState } from 'react';
+import { truncateNpub } from '@scruple-talk/shared';
 import { Avatar } from '../components/Avatar';
 import { ProfileLink, profilePath } from '../components/AuthorName';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
+import { fetchLeaderboard } from '../lib/analytics-client';
 import { formatCount, formatExactTimestamp } from '../lib/format';
 import {
-  buildLeaderboardEntries,
   formatMemberAge,
   sortLeaderboardEntries,
   type LeaderboardEntry,
   type LeaderboardSort,
 } from '../lib/leaderboard';
 import { getDisplayName } from '../lib/profile-pool';
-import { useForum } from '../state/ForumContext';
+import { useAuth } from '../state/AuthContext';
 import { useRelay } from '../state/RelayContext';
 import { useHydrateProfiles, useProfile } from '../state/useProfile';
 
@@ -21,8 +21,33 @@ interface LeaderboardPageProps {
   onOpenAuth: () => void;
 }
 
-const RELAY_PAGE_LIMIT = 500;
-const MAX_BACKFILL_PAGES = 10;
+const MOBILE_MEDIA_QUERY = '(max-width: 760px)';
+
+function useIsMobileViewport(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia(MOBILE_MEDIA_QUERY).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mql = window.matchMedia(MOBILE_MEDIA_QUERY);
+    setIsMobile(mql.matches);
+    const onChange = (event: MediaQueryListEvent) => setIsMobile(event.matches);
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange);
+      return () => mql.removeEventListener('change', onChange);
+    }
+    mql.addListener(onChange);
+    return () => mql.removeListener(onChange);
+  }, []);
+
+  return isMobile;
+}
 
 function formatLedgerDate(unixSeconds: number): string {
   const d = new Date(unixSeconds * 1000);
@@ -189,184 +214,48 @@ const LeaderboardMobileCard: React.FC<{
 };
 
 export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ onNavigate, onOpenAuth }) => {
-  const { isWhitelistedConnected, subscribe } = useRelay();
-  const { topics, repliesById, reactionsByTargetId, indexLoading, ingestEvent } = useForum();
+  const { signer, pubkey } = useAuth();
+  const { isWhitelistedConnected } = useRelay();
+  const isMobile = useIsMobileViewport();
 
   const [sortBy, setSortBy] = useState<LeaderboardSort>('og');
-  const [backfilling, setBackfilling] = useState(false);
-
-  // Track connection generation, active backfill subs, and completed kinds so
-  // ingestEvent re-renders never cancel an in-flight backfill page.
-  const mountedRef = useRef(true);
-  const connectionGenRef = useRef(0);
-  const activeUnsubsRef = useRef<Set<() => void>>(new Set());
-  const backfilledKindsRef = useRef<Set<number>>(new Set());
-  const activeBackfillCountRef = useRef(0);
+  const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      connectionGenRef.current += 1;
-      for (const unsub of activeUnsubsRef.current) unsub();
-      activeUnsubsRef.current.clear();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isWhitelistedConnected) {
-      connectionGenRef.current += 1;
-      for (const unsub of activeUnsubsRef.current) unsub();
-      activeUnsubsRef.current.clear();
-      backfilledKindsRef.current.clear();
-      activeBackfillCountRef.current = 0;
-      setBackfilling(false);
-    }
-  }, [isWhitelistedConnected]);
-
-  // Guarded historical backfill when any kind hits the relay's 500-event REQ cap,
-  // paginating backwards with `until` so OG first-post dates and totals remain complete.
-  useEffect(() => {
-    if (!isWhitelistedConnected || indexLoading) return;
-
-    const tasks: Array<{ kind: number; oldestCreatedAt: number; knownIds: Set<string> }> = [];
-
-    if (topics.length >= RELAY_PAGE_LIMIT && !backfilledKindsRef.current.has(NOSTR_KINDS.FORUM_TOPIC)) {
-      let oldest = Infinity;
-      const knownIds = new Set<string>();
-      for (const t of topics) {
-        knownIds.add(t.id);
-        if (t.createdAt < oldest) oldest = t.createdAt;
-      }
-      if (Number.isFinite(oldest)) {
-        tasks.push({ kind: NOSTR_KINDS.FORUM_TOPIC, oldestCreatedAt: oldest, knownIds });
-      }
+    if (!isWhitelistedConnected || !pubkey) {
+      setEntries([]);
+      setLoading(false);
+      setError(null);
+      return;
     }
 
-    if (repliesById.size >= RELAY_PAGE_LIMIT && !backfilledKindsRef.current.has(NOSTR_KINDS.FORUM_REPLY)) {
-      let oldest = Infinity;
-      const knownIds = new Set<string>();
-      for (const r of repliesById.values()) {
-        knownIds.add(r.id);
-        if (r.createdAt < oldest) oldest = r.createdAt;
-      }
-      if (Number.isFinite(oldest)) {
-        tasks.push({ kind: NOSTR_KINDS.FORUM_REPLY, oldestCreatedAt: oldest, knownIds });
-      }
-    }
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
 
-    if (!backfilledKindsRef.current.has(NOSTR_KINDS.REACTION)) {
-      let reactionCount = 0;
-      let oldestReaction = Infinity;
-      for (const list of reactionsByTargetId.values()) {
-        reactionCount += list.length;
-        for (const rx of list) {
-          if (rx.createdAt < oldestReaction) oldestReaction = rx.createdAt;
-        }
-      }
-      if (reactionCount >= RELAY_PAGE_LIMIT && Number.isFinite(oldestReaction)) {
-        const knownIds = new Set<string>();
-        for (const list of reactionsByTargetId.values()) {
-          for (const rx of list) knownIds.add(rx.id);
-        }
-        tasks.push({ kind: NOSTR_KINDS.REACTION, oldestCreatedAt: oldestReaction, knownIds });
-      }
-    }
-
-    if (tasks.length === 0) return;
-
-    const gen = connectionGenRef.current;
-    const isStale = () => !mountedRef.current || connectionGenRef.current !== gen;
-
-    const fetchPage = (
-      kind: number,
-      until: number,
-      page: number,
-    ): Promise<{ events: NostrEvent[]; closed: boolean }> =>
-      new Promise((resolve) => {
-        if (isStale()) {
-          resolve({ events: [], closed: true });
-          return;
-        }
-        const events: NostrEvent[] = [];
-        let settled = false;
-        let unsub: (() => void) | null = null;
-        const finish = (closed: boolean) => {
-          if (settled) return;
-          settled = true;
-          if (unsub) {
-            activeUnsubsRef.current.delete(unsub);
-            unsub();
-          }
-          resolve({ events, closed });
-        };
-
-        unsub = subscribe(
-          `lb-backfill-${kind}-${page}`,
-          [{ kinds: [kind], until, limit: RELAY_PAGE_LIMIT }],
-          {
-            onEvent: (ev) => {
-              if (isStale()) return;
-              events.push(ev);
-              ingestEvent(ev);
-            },
-            onEose: () => finish(false),
-            onClosed: () => finish(true),
-          },
-        );
-        if (settled) {
-          unsub();
-        } else {
-          activeUnsubsRef.current.add(unsub);
-        }
+    void fetchLeaderboard(signer, pubkey, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setEntries(res.entries);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        const message =
+          err instanceof Error && err.message
+            ? err.message
+            : 'Failed to load leaderboard rankings.';
+        setError(message);
+        setLoading(false);
       });
 
-    for (const task of tasks) {
-      backfilledKindsRef.current.add(task.kind);
-      activeBackfillCountRef.current += 1;
-      setBackfilling(true);
-
-      void (async () => {
-        try {
-          let cursorUntil = task.oldestCreatedAt;
-          const seenIds = new Set<string>(task.knownIds);
-
-          for (let page = 1; page <= MAX_BACKFILL_PAGES; page += 1) {
-            if (isStale()) break;
-            const { events, closed } = await fetchPage(task.kind, cursorUntil, page);
-            if (isStale() || closed || events.length === 0) break;
-
-            let newCount = 0;
-            let minCreatedAt = cursorUntil;
-            for (const ev of events) {
-              if (!seenIds.has(ev.id)) {
-                seenIds.add(ev.id);
-                newCount += 1;
-              }
-              if (ev.created_at < minCreatedAt) {
-                minCreatedAt = ev.created_at;
-              }
-            }
-
-            if (newCount === 0 || events.length < RELAY_PAGE_LIMIT) {
-              break;
-            }
-            cursorUntil = minCreatedAt;
-          }
-        } finally {
-          if (!isStale()) {
-            activeBackfillCountRef.current = Math.max(0, activeBackfillCountRef.current - 1);
-            setBackfilling(activeBackfillCountRef.current > 0);
-          }
-        }
-      })();
-    }
-  }, [isWhitelistedConnected, indexLoading, topics, repliesById, reactionsByTargetId, subscribe, ingestEvent]);
-
-  const entries = useMemo(
-    () => buildLeaderboardEntries(topics, repliesById.values(), reactionsByTargetId),
-    [topics, repliesById, reactionsByTargetId],
-  );
+    return () => {
+      controller.abort();
+    };
+  }, [isWhitelistedConnected, pubkey, signer, reloadSeq]);
 
   const sortedEntries = useMemo(
     () => sortLeaderboardEntries(entries, sortBy),
@@ -404,10 +293,10 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ onNavigate, on
           </p>
         </div>
 
-        {(indexLoading || backfilling) && (
-          <span className="badge badge-gold">
+        {loading && (
+          <span className="badge badge-gold" data-testid="leaderboard-loading-badge">
             <span className="status-dot status-dot-gold status-dot-pulse" />
-            {backfilling ? 'BACKFILLING ARCHIVE…' : 'SYNCING LEDGER…'}
+            LOADING LEDGER…
           </span>
         )}
       </div>
@@ -453,11 +342,37 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ onNavigate, on
           </span>
         </div>
 
-        {indexLoading && sortedEntries.length === 0 ? (
-          <div style={{ padding: '2.5rem', textAlign: 'center' }}>
-            <span className="mono-label muted">SYNCING LEADERBOARD FROM EXCLUSIVE RELAY…</span>
+        {error && (
+          <div
+            className="callout"
+            role="alert"
+            data-testid="leaderboard-error"
+            style={{
+              margin: '1rem',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '1rem',
+              flexWrap: 'wrap',
+            }}
+          >
+            <span>{error}</span>
+            <button
+              type="button"
+              className="btn btn-xs btn-subtle"
+              data-testid="leaderboard-retry"
+              onClick={() => setReloadSeq((n) => n + 1)}
+            >
+              RETRY ↻
+            </button>
           </div>
-        ) : sortedEntries.length === 0 ? (
+        )}
+
+        {loading && sortedEntries.length === 0 ? (
+          <div style={{ padding: '2.5rem', textAlign: 'center' }} data-testid="leaderboard-loading">
+            <span className="mono-label muted">LOADING LEADERBOARD RANKINGS…</span>
+          </div>
+        ) : error && sortedEntries.length === 0 ? null : sortedEntries.length === 0 ? (
           <div style={{ padding: '2.75rem 1.5rem', textAlign: 'center' }}>
             <p style={{ fontSize: '1.05rem', color: 'var(--ink-2)', marginBottom: '1rem' }}>
               No members have filed posts on this ledger yet.
@@ -466,80 +381,78 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ onNavigate, on
               ← RETURN TO FORUMS
             </button>
           </div>
+        ) : !isMobile ? (
+          <div className="desktop-table-wrap">
+            <table className="ledger-table lb-table">
+              <thead>
+                <tr>
+                  <th style={{ width: '8%' }}>#</th>
+                  <th style={{ width: '40%' }}>MEMBER</th>
+                  <th
+                    className="num"
+                    style={{ width: '20%' }}
+                    aria-sort={sortBy === 'og' ? 'ascending' : 'none'}
+                  >
+                    <button
+                      type="button"
+                      className={`lb-sort-th-btn ${sortBy === 'og' ? 'active' : ''}`}
+                      onClick={() => setSortBy('og')}
+                    >
+                      FIRST POST {sortBy === 'og' ? '▲' : ''}
+                    </button>
+                  </th>
+                  <th
+                    className="num"
+                    style={{ width: '16%' }}
+                    aria-sort={sortBy === 'posts' ? 'descending' : 'none'}
+                  >
+                    <button
+                      type="button"
+                      className={`lb-sort-th-btn ${sortBy === 'posts' ? 'active' : ''}`}
+                      onClick={() => setSortBy('posts')}
+                    >
+                      POSTS {sortBy === 'posts' ? '▼' : ''}
+                    </button>
+                  </th>
+                  <th
+                    className="num"
+                    style={{ width: '16%' }}
+                    aria-sort={sortBy === 'reactions' ? 'descending' : 'none'}
+                  >
+                    <button
+                      type="button"
+                      className={`lb-sort-th-btn ${sortBy === 'reactions' ? 'active' : ''}`}
+                      onClick={() => setSortBy('reactions')}
+                    >
+                      REACTIONS {sortBy === 'reactions' ? '▼' : ''}
+                    </button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortedEntries.map((entry, idx) => (
+                  <LeaderboardTableRow
+                    key={entry.pubkey}
+                    entry={entry}
+                    rank={idx + 1}
+                    sortBy={sortBy}
+                    onNavigate={onNavigate}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
-          <>
-            <div className="desktop-table-wrap">
-              <table className="ledger-table lb-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '8%' }}>#</th>
-                    <th style={{ width: '40%' }}>MEMBER</th>
-                    <th
-                      className="num"
-                      style={{ width: '20%' }}
-                      aria-sort={sortBy === 'og' ? 'ascending' : 'none'}
-                    >
-                      <button
-                        type="button"
-                        className={`lb-sort-th-btn ${sortBy === 'og' ? 'active' : ''}`}
-                        onClick={() => setSortBy('og')}
-                      >
-                        FIRST POST {sortBy === 'og' ? '▲' : ''}
-                      </button>
-                    </th>
-                    <th
-                      className="num"
-                      style={{ width: '16%' }}
-                      aria-sort={sortBy === 'posts' ? 'descending' : 'none'}
-                    >
-                      <button
-                        type="button"
-                        className={`lb-sort-th-btn ${sortBy === 'posts' ? 'active' : ''}`}
-                        onClick={() => setSortBy('posts')}
-                      >
-                        POSTS {sortBy === 'posts' ? '▼' : ''}
-                      </button>
-                    </th>
-                    <th
-                      className="num"
-                      style={{ width: '16%' }}
-                      aria-sort={sortBy === 'reactions' ? 'descending' : 'none'}
-                    >
-                      <button
-                        type="button"
-                        className={`lb-sort-th-btn ${sortBy === 'reactions' ? 'active' : ''}`}
-                        onClick={() => setSortBy('reactions')}
-                      >
-                        REACTIONS {sortBy === 'reactions' ? '▼' : ''}
-                      </button>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {sortedEntries.map((entry, idx) => (
-                    <LeaderboardTableRow
-                      key={entry.pubkey}
-                      entry={entry}
-                      rank={idx + 1}
-                      sortBy={sortBy}
-                      onNavigate={onNavigate}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <div className="cat-mobile-list">
-              {sortedEntries.map((entry, idx) => (
-                <LeaderboardMobileCard
-                  key={entry.pubkey}
-                  entry={entry}
-                  rank={idx + 1}
-                  onNavigate={onNavigate}
-                />
-              ))}
-            </div>
-          </>
+          <div className="cat-mobile-list">
+            {sortedEntries.map((entry, idx) => (
+              <LeaderboardMobileCard
+                key={entry.pubkey}
+                entry={entry}
+                rank={idx + 1}
+                onNavigate={onNavigate}
+              />
+            ))}
+          </div>
         )}
       </div>
     </div>

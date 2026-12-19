@@ -1,16 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { UserProfile } from '@scruple-talk/shared';
 import { profilePool } from '../lib/profile-pool';
 
-export function useProfile(pubkey: string | null | undefined): UserProfile | null {
-  const [, setVersion] = useState(0);
+const noopSubscribe = () => () => {};
 
-  useEffect(() => {
-    const unsub = profilePool.subscribe(() => {
-      setVersion((v) => v + 1);
-    });
-    return unsub;
-  }, []);
+export function useProfile(pubkey: string | null | undefined): UserProfile | null {
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => {
+      if (!pubkey) return () => {};
+      return profilePool.subscribePubkey(pubkey, onStoreChange);
+    },
+    [pubkey],
+  );
+
+  const getSnapshot = useCallback(
+    () => (pubkey ? profilePool.getCached(pubkey) : null),
+    [pubkey],
+  );
+
+  const profile = useSyncExternalStore(
+    pubkey ? subscribe : noopSubscribe,
+    getSnapshot,
+    getSnapshot,
+  );
 
   useEffect(() => {
     if (pubkey) {
@@ -18,8 +30,7 @@ export function useProfile(pubkey: string | null | undefined): UserProfile | nul
     }
   }, [pubkey]);
 
-  if (!pubkey) return null;
-  return profilePool.getCached(pubkey);
+  return profile;
 }
 
 export function useHydrateProfiles(pubkeys: readonly string[]): void {

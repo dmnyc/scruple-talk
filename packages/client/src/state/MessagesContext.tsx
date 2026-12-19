@@ -49,6 +49,7 @@ export interface MessagesContextValue {
 
 const DM_READ_STORAGE_PREFIX = 'scruple-talk:dm-read:v1:';
 const MAX_PERSISTED_DM_READ_IDS = 500;
+const MESSAGE_FLUSH_INTERVAL_MS = 60;
 
 export function dmReadStorageKey(pubkey: string): string {
   return `${DM_READ_STORAGE_PREFIX}${pubkey}`;
@@ -240,11 +241,13 @@ export function MessagesProvider({ children }: { children: ReactNode }): ReactEl
   const failedWrapsRef = useRef<Map<string, NostrEvent>>(new Map());
   const queueRef = useRef<NostrEvent[]>([]);
   const processingRef = useRef(false);
+  const pendingMessagesRef = useRef<Map<string, DirectMessage>>(new Map());
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const nip44Supported = Boolean(signer?.supportsNip44);
 
   const markPeerMessagesRead = useCallback(
-    (peer: string, extraIncoming?: DirectMessage) => {
+    (peer: string, extraIncoming?: DirectMessage | readonly DirectMessage[]) => {
       const currentPubkey = pubkeyRef.current;
       const normPeer = normalizePubkey(peer);
       if (!currentPubkey || !normPeer) return;
@@ -255,8 +258,18 @@ export function MessagesProvider({ children }: { children: ReactNode }): ReactEl
           incoming.push(msg);
         }
       }
-      if (extraIncoming && !extraIncoming.outgoing && extraIncoming.peerPubkey === normPeer) {
-        incoming.push(extraIncoming);
+      for (const msg of pendingMessagesRef.current.values()) {
+        if (!msg.outgoing && msg.peerPubkey === normPeer) {
+          incoming.push(msg);
+        }
+      }
+      if (extraIncoming) {
+        const extras = Array.isArray(extraIncoming) ? extraIncoming : [extraIncoming];
+        for (const msg of extras) {
+          if (!msg.outgoing && msg.peerPubkey === normPeer) {
+            incoming.push(msg);
+          }
+        }
       }
 
       if (incoming.length === 0) return;
@@ -270,6 +283,58 @@ export function MessagesProvider({ children }: { children: ReactNode }): ReactEl
     },
     [],
   );
+
+  const flushPendingMessages = useCallback(() => {
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    if (pendingMessagesRef.current.size === 0) return;
+
+    const batch = pendingMessagesRef.current;
+    pendingMessagesRef.current = new Map();
+
+    const peersToHydrate = new Set<string>();
+    const activePeer = activePeerRef.current;
+    const activePeerIncoming: DirectMessage[] = [];
+
+    for (const dm of batch.values()) {
+      peersToHydrate.add(dm.peerPubkey);
+      if (!dm.outgoing && activePeer && dm.peerPubkey === activePeer) {
+        activePeerIncoming.push(dm);
+      }
+    }
+
+    if (peersToHydrate.size > 0) {
+      profilePool.request(peersToHydrate);
+    }
+
+    setMessagesMap((prev) => {
+      let next: Map<string, DirectMessage> | null = null;
+      for (const [id, dm] of batch.entries()) {
+        if (prev.has(id)) continue;
+        if (!next) next = new Map(prev);
+        next.set(id, dm);
+      }
+      if (next) {
+        messagesMapRef.current = next;
+        return next;
+      }
+      return prev;
+    });
+
+    if (activePeer && activePeerIncoming.length > 0) {
+      markPeerMessagesRead(activePeer, activePeerIncoming);
+    }
+  }, [markPeerMessagesRead]);
+
+  const schedulePendingFlush = useCallback(() => {
+    if (flushTimerRef.current !== null) return;
+    flushTimerRef.current = setTimeout(() => {
+      flushTimerRef.current = null;
+      flushPendingMessages();
+    }, MESSAGE_FLUSH_INTERVAL_MS);
+  }, [flushPendingMessages]);
 
   const markConversationRead = useCallback(
     (peerPubkey: string) => {
@@ -322,17 +387,10 @@ export function MessagesProvider({ children }: { children: ReactNode }): ReactEl
           if (sessionGenRef.current !== gen) break;
 
           failedWrapsRef.current.delete(wrap.id);
-          profilePool.request([dm.peerPubkey]);
 
-          setMessagesMap((prev) => {
-            if (prev.has(dm.id)) return prev;
-            const next = new Map(prev);
-            next.set(dm.id, dm);
-            return next;
-          });
-
-          if (!dm.outgoing && activePeerRef.current === dm.peerPubkey) {
-            markPeerMessagesRead(dm.peerPubkey, dm);
+          if (!messagesMapRef.current.has(dm.id) && !pendingMessagesRef.current.has(dm.id)) {
+            pendingMessagesRef.current.set(dm.id, dm);
+            schedulePendingFlush();
           }
         } catch (err) {
           if (sessionGenRef.current !== gen) break;
@@ -346,11 +404,12 @@ export function MessagesProvider({ children }: { children: ReactNode }): ReactEl
       }
     } finally {
       if (sessionGenRef.current === gen) {
+        flushPendingMessages();
         processingRef.current = false;
         setDecrypting(false);
       }
     }
-  }, [markPeerMessagesRead]);
+  }, [flushPendingMessages, schedulePendingFlush]);
 
   const retryDecrypt = useCallback(() => {
     if (!pubkeyRef.current || !signerRef.current) return;
@@ -375,6 +434,11 @@ export function MessagesProvider({ children }: { children: ReactNode }): ReactEl
     queueRef.current = [];
     processingRef.current = false;
     activePeerRef.current = null;
+    if (flushTimerRef.current !== null) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+    pendingMessagesRef.current.clear();
 
     setMessagesMap(new Map());
     setLoading(false);
@@ -383,6 +447,17 @@ export function MessagesProvider({ children }: { children: ReactNode }): ReactEl
     setActivePeerPubkeyState(null);
     setReadState(loadDmReadState(pubkey));
   }, [pubkey]);
+
+  // Clear any pending flush timer on unmount
+  useEffect(() => {
+    return () => {
+      if (flushTimerRef.current !== null) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      pendingMessagesRef.current.clear();
+    };
+  }, []);
 
   // Subscribe to kind: 1059 gift wraps ONLY on our single configured exclusive relay
   // and ONLY when logged in and whitelisted.
@@ -482,20 +557,15 @@ export function MessagesProvider({ children }: { children: ReactNode }): ReactEl
         return bundle.message;
       }
 
-      profilePool.request([bundle.message.peerPubkey]);
-
-      setMessagesMap((prev) => {
-        if (prev.has(bundle.message.id)) return prev;
-        const next = new Map(prev);
-        next.set(bundle.message.id, bundle.message);
-        return next;
-      });
+      // Commit outgoing DM (and any buffered decrypted DMs) immediately
+      pendingMessagesRef.current.set(bundle.message.id, bundle.message);
+      flushPendingMessages();
 
       markPeerMessagesRead(bundle.message.peerPubkey);
 
       return bundle.message;
     },
-    [isWhitelistedConnected, publishSignedEvent, markPeerMessagesRead],
+    [isWhitelistedConnected, publishSignedEvent, flushPendingMessages, markPeerMessagesRead],
   );
 
   const messagesByPeer = useMemo(() => {

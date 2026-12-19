@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   NOSTR_KINDS,
   normalizePubkey,
   pubkeyToNpub,
   truncateNpub,
+  type ParsedReaction,
+  type ParsedReply,
+  type ParsedTopic,
 } from '@scruple-talk/shared';
 import { Avatar } from '../components/Avatar';
 import { AuthorName } from '../components/AuthorName';
@@ -43,6 +46,69 @@ interface ReactionRow {
 }
 
 const MAX_TARGET_IDS_PER_REQ = 500;
+const PROFILE_TARGETS_DEBOUNCE_MS = 60;
+
+export interface CollectMissingProfileTargetIdsInput {
+  pubkey: string | null;
+  myReactions: readonly ParsedReaction[];
+  myReplies: readonly ParsedReply[];
+  topicsById: ReadonlyMap<string, ParsedTopic>;
+  repliesById: ReadonlyMap<string, ParsedReply>;
+  alreadyRequestedIds?: ReadonlySet<string>;
+  maxIds?: number;
+}
+
+/**
+ * Pure helper selecting missing target event IDs and parent topic IDs needed to
+ * render links/titles on a user's profile page, excluding already-loaded and
+ * already-requested IDs.
+ */
+export function collectMissingProfileTargetIds({
+  pubkey,
+  myReactions,
+  myReplies,
+  topicsById,
+  repliesById,
+  alreadyRequestedIds,
+  maxIds = MAX_TARGET_IDS_PER_REQ,
+}: CollectMissingProfileTargetIdsInput): string[] {
+  if (!pubkey) return [];
+  const ids: string[] = [];
+  const seen = new Set<string>();
+
+  const addIfMissing = (id: string | null | undefined, isLoaded: boolean): boolean => {
+    if (!id || isLoaded || seen.has(id) || alreadyRequestedIds?.has(id)) {
+      return false;
+    }
+    seen.add(id);
+    ids.push(id);
+    return ids.length >= maxIds;
+  };
+
+  for (const r of myReactions) {
+    const targetReply = repliesById.get(r.targetId);
+    if (addIfMissing(r.targetId, topicsById.has(r.targetId) || Boolean(targetReply))) {
+      break;
+    }
+    if (r.topicId && addIfMissing(r.topicId, topicsById.has(r.topicId))) {
+      break;
+    }
+    if (targetReply && addIfMissing(targetReply.topicId, topicsById.has(targetReply.topicId))) {
+      break;
+    }
+  }
+
+  if (ids.length < maxIds) {
+    for (const reply of myReplies) {
+      if (addIfMissing(reply.topicId, topicsById.has(reply.topicId))) {
+        break;
+      }
+    }
+  }
+
+  ids.sort();
+  return ids;
+}
 
 export const ProfilePage: React.FC<ProfilePageProps> = ({
   pubkeyParam,
@@ -60,17 +126,43 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const profile = useProfile(pubkey);
   const [copiedNpub, setCopiedNpub] = useState(false);
 
-  // Fetch everything this author has ever published on the exclusive relay
+  const topicsByIdRef = useRef(topicsById);
+  topicsByIdRef.current = topicsById;
+  const repliesByIdRef = useRef(repliesById);
+  repliesByIdRef.current = repliesById;
+
+  const requestedTargetIdsRef = useRef<Set<string>>(new Set());
+  const activeTargetUnsubsRef = useRef<Set<() => void>>(new Set());
+  const targetReqSeqRef = useRef(0);
+
+  // Reset requested target tracking and close in-flight target fetches when the viewed
+  // profile or relay connection changes (or on unmount).
   useEffect(() => {
-    if (!isWhitelistedConnected || !pubkey) return;
+    requestedTargetIdsRef.current.clear();
+    return () => {
+      for (const unsub of activeTargetUnsubsRef.current) {
+        unsub();
+      }
+      activeTargetUnsubsRef.current.clear();
+      requestedTargetIdsRef.current.clear();
+    };
+  }, [pubkey, isWhitelistedConnected]);
+
+  // Fetch everything this author has published on the exclusive relay (topics, replies,
+  // reactions given, and deletions), independent of ForumContext's global index filters.
+  useEffect(() => {
+    if (!isWhitelistedConnected || !pubkey) {
+      setProfileLoading(false);
+      return;
+    }
     setProfileLoading(true);
     const unsub = subscribe(
       `profile-${pubkey.slice(0, 16)}`,
       [
-        { kinds: [NOSTR_KINDS.FORUM_TOPIC], authors: [pubkey], limit: 200 },
+        { kinds: [NOSTR_KINDS.FORUM_TOPIC], authors: [pubkey], limit: 500 },
         { kinds: [NOSTR_KINDS.FORUM_REPLY], authors: [pubkey], limit: 500 },
         { kinds: [NOSTR_KINDS.REACTION], authors: [pubkey], limit: 500 },
-        { kinds: [NOSTR_KINDS.DELETION], authors: [pubkey], limit: 200 },
+        { kinds: [NOSTR_KINDS.DELETION], authors: [pubkey], limit: 500 },
       ],
       {
         onEvent: (ev) => ingestEvent(ev),
@@ -94,34 +186,76 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
     [reactionsByAuthorPubkey, pubkey],
   );
 
-  // Reaction targets and parent topics outside the forum-index window must be
-  // fetched by id so the profile lists can link and quote them.
-  const missingTargetIds = useMemo(() => {
-    const set = new Set<string>();
-    if (!pubkey) return set;
-    for (const r of myReactions) {
-      const targetReply = repliesById.get(r.targetId);
-      if (!topicsById.has(r.targetId) && !targetReply) {
-        set.add(r.targetId);
-      } else if (targetReply && !topicsById.has(targetReply.topicId)) {
-        set.add(targetReply.topicId);
-      }
-    }
-    for (const reply of myReplies) {
-      if (!topicsById.has(reply.topicId)) set.add(reply.topicId);
-    }
-    return set;
-  }, [pubkey, myReactions, myReplies, repliesById, topicsById]);
-
-  const missingKey = Array.from(missingTargetIds).join(',');
+  // Reaction targets and parent topics outside the forum-index window are fetched once
+  // per missing ID in a one-shot subscription that closes cleanly on EOSE.
   useEffect(() => {
-    if (!isWhitelistedConnected || !pubkey || missingKey === '') return;
-    const ids = missingKey.split(',').slice(0, MAX_TARGET_IDS_PER_REQ);
-    const unsub = subscribe(`profile-targets-${pubkey.slice(0, 12)}`, [{ ids }], {
-      onEvent: (ev) => ingestEvent(ev),
+    if (!isWhitelistedConnected || !pubkey || profileLoading) return;
+
+    const toRequest = collectMissingProfileTargetIds({
+      pubkey,
+      myReactions,
+      myReplies,
+      topicsById,
+      repliesById,
+      alreadyRequestedIds: requestedTargetIdsRef.current,
+      maxIds: MAX_TARGET_IDS_PER_REQ,
     });
-    return () => unsub();
-  }, [isWhitelistedConnected, pubkey, missingKey, subscribe, ingestEvent]);
+    if (toRequest.length === 0) return;
+
+    const timer = setTimeout(() => {
+      const freshIds = toRequest.filter(
+        (id) =>
+          !requestedTargetIdsRef.current.has(id) &&
+          !topicsByIdRef.current.has(id) &&
+          !repliesByIdRef.current.has(id),
+      );
+      if (freshIds.length === 0) return;
+
+      for (const id of freshIds) {
+        requestedTargetIdsRef.current.add(id);
+      }
+
+      const subId = `profile-targets-${pubkey.slice(0, 12)}-${++targetReqSeqRef.current}`;
+      let finished = false;
+      let unsub: (() => void) | null = null;
+      const closeSub = () => {
+        finished = true;
+        if (unsub) {
+          activeTargetUnsubsRef.current.delete(unsub);
+          const fn = unsub;
+          unsub = null;
+          fn();
+        }
+      };
+
+      unsub = subscribe(subId, [{ ids: freshIds }], {
+        onEvent: (ev) => ingestEvent(ev),
+        onEose: closeSub,
+        onClosed: closeSub,
+      });
+
+      if (finished) {
+        unsub();
+        unsub = null;
+      } else {
+        activeTargetUnsubsRef.current.add(unsub);
+      }
+    }, PROFILE_TARGETS_DEBOUNCE_MS);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [
+    isWhitelistedConnected,
+    pubkey,
+    profileLoading,
+    myReactions,
+    myReplies,
+    topicsById,
+    repliesById,
+    subscribe,
+    ingestEvent,
+  ]);
 
   const catNameBySlug = useMemo(() => {
     const map = new Map<string, string>();

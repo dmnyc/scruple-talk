@@ -371,10 +371,14 @@ export class NostrRelay {
 
     // 5. Query stored events (scoping gift-wrap filters & enforcing recipient isolation), stream EVENT frames, then EOSE
     const scopedFilters = scopeGiftWrapFiltersForConnection(validatedFilters, conn.authedPubkeys);
-    const storedEvents = this.eventStore.queryEvents(scopedFilters, this.limits.max_limit);
-    for (const ev of storedEvents) {
-      if (!canConnectionReceiveEvent(ev, conn.authedPubkeys)) continue;
-      this.sendJson(conn, ['EVENT', subId, ev]);
+    const storedRows = this.eventStore.queryRawEvents(scopedFilters, this.limits.max_limit);
+    const encodedSubId = JSON.stringify(subId);
+    for (const row of storedRows) {
+      if (row.kind === NOSTR_KINDS.GIFT_WRAP) {
+        const ev = JSON.parse(row.raw_json) as NostrEvent;
+        if (!canConnectionReceiveEvent(ev, conn.authedPubkeys)) continue;
+      }
+      this.sendRaw(conn, `["EVENT",${encodedSubId},${row.raw_json}]`);
     }
     this.sendJson(conn, ['EOSE', subId]);
 
@@ -534,6 +538,12 @@ export class NostrRelay {
         this.connections.delete(conn.id);
         conn.ws.terminate();
       }
+    }
+  }
+
+  private sendRaw(conn: RelayConnectionState, payload: string): void {
+    if (conn.ws.readyState === WebSocket.OPEN) {
+      conn.ws.send(payload);
     }
   }
 

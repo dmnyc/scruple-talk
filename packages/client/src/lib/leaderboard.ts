@@ -1,15 +1,13 @@
-import type { ParsedReaction, ParsedReply, ParsedTopic } from '@scruple-talk/shared';
+import type {
+  LeaderboardEntry,
+  ParsedReaction,
+  ParsedReply,
+  ParsedTopic,
+} from '@scruple-talk/shared';
+
+export type { LeaderboardEntry };
 
 export type LeaderboardSort = 'og' | 'posts' | 'reactions';
-
-export interface LeaderboardEntry {
-  pubkey: string;
-  firstPostAt: number;
-  topicCount: number;
-  replyCount: number;
-  postCount: number;
-  reactionsReceived: number;
-}
 
 /**
  * Aggregates active forum topics (`kind: 11`), active replies (`kind: 1111`),
