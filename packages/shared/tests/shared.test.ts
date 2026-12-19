@@ -261,6 +261,11 @@ describe('Nostr Helpers & Forum Event Builders', () => {
     expect(hasProtectedTag(del)).toBe(true);
     expect(del.tags).toContainEqual(['e', 'c'.repeat(64)]);
     expect(del.tags).toContainEqual(['k', '1111']);
+
+    // NIP-17 / NIP-59 private messaging kinds
+    expect(NOSTR_KINDS.SEAL).toBe(13);
+    expect(NOSTR_KINDS.PRIVATE_DM).toBe(14);
+    expect(NOSTR_KINDS.GIFT_WRAP).toBe(1059);
   });
 });
 

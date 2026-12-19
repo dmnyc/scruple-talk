@@ -591,4 +591,84 @@ describe('Scruple Talk Unified Server End-to-End', () => {
     const evFrame = await client.nextMatching((m) => m[0] === 'EVENT' && m[1] === 'post-ecash');
     expect((evFrame[2] as NostrEvent).id).toBe(topic.id);
   });
+
+  it('delivers NIP-17 kind 1059 gift wraps only to intended whitelisted recipients on the single relay', async () => {
+    const aliceSk = generateSecretKey();
+    const alicePk = getPublicKey(aliceSk);
+    const bobSk = generateSecretKey();
+    const bobPk = getPublicKey(bobSk);
+    const carolSk = generateSecretKey();
+    const carolPk = getPublicKey(carolSk);
+
+    server = await createScrupleTalkServer({
+      host: '127.0.0.1',
+      port: 0,
+      dbPath: ':memory:',
+      startPoller: false,
+      env: {
+        NODE_ENV: 'test',
+        SCRUPLE_PAYMENT_BACKEND: 'mock',
+        WHITELIST_SEED_PUBKEYS: `${alicePk},${bobPk},${carolPk}`,
+      },
+    });
+
+    // Verify NIP-11 advertises NIP-17 and NIP-59
+    const nip11Res = await fetch(`${server.httpUrl}/`, {
+      headers: { Accept: 'application/nostr+json' },
+    });
+    const nip11 = (await nip11Res.json()) as { supported_nips: number[] };
+    expect(nip11.supported_nips).toEqual(expect.arrayContaining([17, 59, 70]));
+
+    const authClient = async (sk: Uint8Array): Promise<TestWsClient> => {
+      const ws = await TestWsClient.connect(`${server!.relayUrl}/ws`);
+      openClients.push(ws);
+      const authChallenge = await ws.nextMessage();
+      const challenge = authChallenge[1] as string;
+      const authEv = finalizeEvent(buildAuthTemplate(`${server!.relayUrl}/ws`, challenge), sk);
+      ws.send(['AUTH', authEv]);
+      const ok = await ws.nextMatching((m) => m[0] === 'OK' && m[1] === authEv.id);
+      expect(ok[2]).toBe(true);
+      return ws;
+    };
+
+    const aliceWs = await authClient(aliceSk);
+    const bobWs = await authClient(bobSk);
+    const carolWs = await authClient(carolSk);
+
+    // Bob subscribes for his gift wraps
+    bobWs.send(['REQ', 'bob-inbox', { kinds: [NOSTR_KINDS.GIFT_WRAP], '#p': [bobPk] }]);
+    await bobWs.nextMatching((m) => m[0] === 'EOSE' && m[1] === 'bob-inbox');
+
+    // Alice publishes a NIP-70 protected kind:1059 gift wrap signed by an ephemeral key for Bob
+    const ephemeralSk = generateSecretKey();
+    const giftWrap = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.GIFT_WRAP,
+        created_at: Math.floor(Date.now() / 1000) - 1200,
+        tags: [
+          ['-'],
+          ['p', bobPk],
+        ],
+        content: 'nip44-encrypted-seal-for-bob',
+      },
+      ephemeralSk,
+    ) as unknown as NostrEvent;
+
+    aliceWs.send(['EVENT', giftWrap]);
+    const pubOk = await aliceWs.nextMatching((m) => m[0] === 'OK' && m[1] === giftWrap.id);
+    expect(pubOk[2]).toBe(true);
+
+    // Bob receives live gift wrap
+    const bobLive = await bobWs.nextMatching(
+      (m) => m[0] === 'EVENT' && m[1] === 'bob-inbox',
+    );
+    expect((bobLive[2] as NostrEvent).id).toBe(giftWrap.id);
+
+    // Carol cannot read Bob's gift wrap via REQ
+    carolWs.send(['REQ', 'carol-snoop', { kinds: [NOSTR_KINDS.GIFT_WRAP] }]);
+    const carolMsg = await carolWs.nextMatching(
+      (m) => (m[0] === 'EVENT' || m[0] === 'EOSE') && m[1] === 'carol-snoop',
+    );
+    expect(carolMsg[0]).toBe('EOSE');
+  });
 });

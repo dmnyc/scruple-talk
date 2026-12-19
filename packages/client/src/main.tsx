@@ -12,6 +12,7 @@ import '@fontsource-variable/noto-serif-display/index.css';
 import './styles/tokens.css';
 import './styles/global.css';
 import './styles/forum.css';
+import './styles/messages.css';
 
 import { App } from './App';
 

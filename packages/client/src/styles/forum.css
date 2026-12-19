@@ -1955,3 +1955,305 @@ code.inline-code,
   color: var(--muted);
   margin-bottom: 1.5rem;
 }
+
+.profile-masthead-aside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1rem;
+}
+
+.profile-masthead-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.profile-dm-btn {
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .profile-masthead-aside {
+    align-items: flex-start;
+    width: 100%;
+  }
+  .profile-masthead-actions {
+    justify-content: flex-start;
+    width: 100%;
+  }
+}
+
+/* ============================================================
+   Navigation Unread Badge & Notifications Menu
+   ============================================================ */
+.nav-link-messages {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.nav-unread-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  padding: 0.06rem 0.34rem;
+  border: 1px solid var(--rust-line);
+  border-radius: 0;
+  background: var(--rust);
+  color: var(--paper-hi);
+  font-family: var(--mono);
+  font-size: 0.56rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  font-feature-settings: 'tnum' 1;
+}
+
+.mobile-unread-count {
+  margin-left: 0.6rem;
+  vertical-align: middle;
+}
+
+.notif-menu-wrap {
+  position: relative;
+}
+
+.notif-bell-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--paper-hi);
+  color: var(--ink);
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.notif-bell-btn:hover,
+.notif-bell-btn.active {
+  border-color: var(--ink);
+  background: var(--surface-hover);
+  color: var(--rust);
+}
+
+.notif-unread-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--rust);
+  box-shadow: 0 0 0 2px var(--paper-hi);
+  pointer-events: none;
+}
+
+.notif-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 360px;
+  max-width: calc(100vw - 2rem);
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--paper-hi);
+  box-shadow: var(--shadow-card);
+  z-index: 210;
+}
+
+.notif-dropdown-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.78rem 1rem;
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--surface-tint);
+}
+
+.notif-dropdown-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.notif-mark-all-btn {
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--paper-hi);
+  color: var(--ink-2);
+  padding: 0.24rem 0.52rem;
+  font-family: var(--mono);
+  font-size: 0.56rem;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.notif-mark-all-btn:hover {
+  border-color: var(--rust);
+  color: var(--rust);
+  background: var(--surface-hover);
+}
+
+.notif-dropdown-list {
+  max-height: 390px;
+  overflow-y: auto;
+}
+
+.notif-item {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.72rem;
+  padding: 0.82rem 1rem;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-2);
+  text-align: left;
+  transition: background-color 0.12s ease;
+}
+
+.notif-item:last-child {
+  border-bottom: none;
+}
+
+.notif-item:hover {
+  background: var(--surface-hover);
+}
+
+.notif-item--unread {
+  background: var(--rust-soft);
+  box-shadow: inset 3px 0 0 var(--rust);
+}
+
+.notif-item--unread:hover {
+  background: var(--rust-badge);
+}
+
+.notif-item-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.notif-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.24rem;
+}
+
+.notif-item-actor {
+  font-family: var(--serif);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 145px;
+}
+
+.notif-item-time {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  color: var(--muted);
+  white-space: nowrap;
+  font-feature-settings: 'tnum' 1;
+}
+
+.notif-item-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--rust);
+  flex-shrink: 0;
+}
+
+.notif-item-title {
+  font-family: var(--serif);
+  font-size: 0.92rem;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notif-item-preview {
+  margin-top: 0.18rem;
+  font-family: var(--serif);
+  font-size: 0.84rem;
+  line-height: 1.38;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.notif-empty {
+  padding: 1.75rem 1rem;
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.notif-dropdown-foot {
+  border-top: 1px solid var(--line-strong);
+  background: var(--surface-tint);
+}
+
+.notif-foot-link {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.68rem 1rem;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.notif-foot-link:hover {
+  background: var(--surface-hover);
+  color: var(--rust);
+}
+
+@media (max-width: 620px) {
+  .notif-dropdown {
+    right: -48px;
+    width: min(340px, calc(100vw - 1.5rem));
+  }
+}

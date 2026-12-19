@@ -5,6 +5,9 @@ export const NOSTR_KINDS = {
   DELETION: 5,
   REACTION: 7,
   FORUM_TOPIC: 11,
+  SEAL: 13,
+  PRIVATE_DM: 14,
+  GIFT_WRAP: 1059,
   FORUM_REPLY: 1111,
   AUTH: 22242,
 } as const;

@@ -3,10 +3,12 @@ import { truncateNpub } from '@scruple-talk/shared';
 import { copyToClipboard } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { useAuth } from '../state/AuthContext';
+import { useMessages } from '../state/MessagesContext';
 import { useRelay } from '../state/RelayContext';
 import { useProfile } from '../state/useProfile';
 import { Avatar } from './Avatar';
 import { ScrupleMedallion } from './BrandMark';
+import { NotificationsMenu } from './NotificationsMenu';
 
 interface HeaderProps {
   currentPath: string;
@@ -17,6 +19,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenAuth }) => {
   const { pubkey, npub, mode, disconnect } = useAuth();
   const { connectionState, isWhitelistedConnected, isRestricted, reconnect } = useRelay();
+  const { totalUnreadDms } = useMessages();
   const profile = useProfile(pubkey);
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -57,9 +60,12 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
     }
   };
 
+  const isLoggedIn = Boolean(pubkey);
   const displayName = pubkey ? getDisplayName(pubkey, profile) : '';
   const isForumsActive =
     currentPath === '/' || currentPath.startsWith('/c/') || currentPath.startsWith('/t/');
+  const isMessagesActive =
+    currentPath === '/messages' || currentPath.startsWith('/messages/');
 
   return (
     <header className="site-header">
@@ -91,6 +97,24 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
           >
             LATEST
           </a>
+          {isLoggedIn && (
+            <a
+              href="/messages"
+              className={`nav-link nav-link-messages ${isMessagesActive ? 'active' : ''}`}
+              data-testid="nav-messages-link"
+              onClick={(e) => navClick(e, '/messages')}
+            >
+              MESSAGES
+              {totalUnreadDms > 0 && (
+                <span
+                  className="nav-unread-count"
+                  aria-label={`${totalUnreadDms} unread messages`}
+                >
+                  {totalUnreadDms}
+                </span>
+              )}
+            </a>
+          )}
           <a
             href="/access"
             className={`nav-link ${currentPath === '/access' ? 'active' : ''}`}
@@ -117,6 +141,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
         </nav>
 
         <div className="header-actions">
+          {isLoggedIn && <NotificationsMenu onNavigate={onNavigate} />}
           {!pubkey || !npub ? (
             <button
               type="button"
@@ -330,8 +355,25 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
               <span className="idx">02</span>
               <span className="label">Latest Topics</span>
             </a>
+            {isLoggedIn && (
+              <a
+                href="/messages"
+                className="mobile-nav-link"
+                onClick={(e) => navClick(e, '/messages')}
+              >
+                <span className="idx">03</span>
+                <span className="label">
+                  Messages
+                  {totalUnreadDms > 0 && (
+                    <span className="nav-unread-count mobile-unread-count">
+                      {totalUnreadDms}
+                    </span>
+                  )}
+                </span>
+              </a>
+            )}
             <a href="/access" className="mobile-nav-link" onClick={(e) => navClick(e, '/access')}>
-              <span className="idx">03</span>
+              <span className="idx">{isLoggedIn ? '04' : '03'}</span>
               <span className="label">Admission &amp; Whitelist</span>
             </a>
             <a
@@ -340,7 +382,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
               rel="noopener noreferrer"
               className="mobile-nav-link"
             >
-              <span className="idx">04</span>
+              <span className="idx">{isLoggedIn ? '05' : '04'}</span>
               <span className="label">scruple.money ↗</span>
             </a>
           </div>

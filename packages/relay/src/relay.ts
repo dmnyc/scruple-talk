@@ -77,6 +77,52 @@ function rawDataByteLength(data: RawData): number {
 }
 
 /**
+ * NIP-59 / NIP-17 recipient privacy isolation:
+ * `kind: 1059` gift wraps may ONLY be delivered to connections authenticated
+ * as a pubkey listed in the event's `["p", <pubkey>]` tags.
+ */
+export function canConnectionReceiveEvent(
+  event: Pick<NostrEvent, 'kind' | 'tags'>,
+  authedPubkeys: ReadonlySet<string>,
+): boolean {
+  if (event.kind !== NOSTR_KINDS.GIFT_WRAP) {
+    return true;
+  }
+  return event.tags.some(
+    (tag) => tag.length >= 2 && tag[0] === 'p' && authedPubkeys.has(tag[1]),
+  );
+}
+
+/**
+ * When a REQ filter queries strictly `kind: 1059` gift wraps, constrain `#p` to
+ * the connection's authenticated pubkeys before SQLite `LIMIT` executes so other
+ * users' gift wraps never consume result slots or leak existence.
+ */
+function scopeGiftWrapFiltersForConnection(
+  filters: readonly NostrFilter[],
+  authedPubkeys: ReadonlySet<string>,
+): NostrFilter[] {
+  return filters.map((filter) => {
+    if (
+      filter.kinds &&
+      filter.kinds.length === 1 &&
+      filter.kinds[0] === NOSTR_KINDS.GIFT_WRAP
+    ) {
+      const requestedP = filter['#p'];
+      const allowedP =
+        requestedP === undefined
+          ? Array.from(authedPubkeys)
+          : requestedP.filter((pk) => authedPubkeys.has(pk));
+      return {
+        ...filter,
+        '#p': allowedP,
+      };
+    }
+    return filter;
+  });
+}
+
+/**
  * Exclusive Paid Nostr Relay (`NIP-42` + `NIP-70` + `NIP-09` + `NIP-01`).
  *
  * - Attaches to an existing `node:http` server via `noServer: true` upgrade on `/` and `/ws`.
@@ -323,9 +369,11 @@ export class NostrRelay {
       validatedFilters.push(check.filter);
     }
 
-    // 5. Query stored events, stream EVENT frames, then EOSE
-    const storedEvents = this.eventStore.queryEvents(validatedFilters, this.limits.max_limit);
+    // 5. Query stored events (scoping gift-wrap filters & enforcing recipient isolation), stream EVENT frames, then EOSE
+    const scopedFilters = scopeGiftWrapFiltersForConnection(validatedFilters, conn.authedPubkeys);
+    const storedEvents = this.eventStore.queryEvents(scopedFilters, this.limits.max_limit);
     for (const ev of storedEvents) {
+      if (!canConnectionReceiveEvent(ev, conn.authedPubkeys)) continue;
       this.sendJson(conn, ['EVENT', subId, ev]);
     }
     this.sendJson(conn, ['EOSE', subId]);
@@ -455,6 +503,7 @@ export class NostrRelay {
       if (conn.ws.readyState !== WebSocket.OPEN) continue;
       if (conn.authedPubkeys.size === 0 || conn.subscriptions.size === 0) continue;
       if (!this.whitelistStore.hasAnyWhitelisted(conn.authedPubkeys)) continue;
+      if (!canConnectionReceiveEvent(event, conn.authedPubkeys)) continue;
 
       for (const [subId, filters] of conn.subscriptions.entries()) {
         if (matchesAnyFilter(event, filters)) {

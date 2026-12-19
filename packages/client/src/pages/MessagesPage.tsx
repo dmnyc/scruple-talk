@@ -1,0 +1,772 @@
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactElement,
+} from 'react';
+import { nip19 } from 'nostr-tools';
+import {
+  normalizePubkey,
+  pubkeyToNpub,
+  truncateNpub,
+} from '@scruple-talk/shared';
+import { AuthorName } from '../components/AuthorName';
+import { Avatar } from '../components/Avatar';
+import { ContentRenderer } from '../components/ContentRenderer';
+import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
+import { formatExactTimestamp, formatRelativeTime } from '../lib/format';
+import { getDisplayName, profilePool } from '../lib/profile-pool';
+import { useAuth } from '../state/AuthContext';
+import { useForum } from '../state/ForumContext';
+import { useMessages, type DmConversation } from '../state/MessagesContext';
+import { useRelay } from '../state/RelayContext';
+import { useHydrateProfiles, useProfile } from '../state/useProfile';
+
+export interface MessagesPageProps {
+  peerPubkeyParam?: string;
+  onNavigate?: (path: string) => void;
+  onOpenAuth?: () => void;
+}
+
+const HEX_64_RE = /^[0-9a-fA-F]{64}$/;
+
+/**
+ * Decode a peer route parameter or user input supporting 64-char hex, `npub1...`,
+ * or `nprofile1...` (with optional `nostr:` prefix).
+ */
+export function decodePeerPubkey(raw?: string | null): string | null {
+  if (!raw) return null;
+  let trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase().startsWith('nostr:')) {
+    trimmed = trimmed.slice(6).trim();
+  }
+  if (HEX_64_RE.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  if (
+    trimmed.toLowerCase().startsWith('npub1') ||
+    trimmed.toLowerCase().startsWith('nprofile1')
+  ) {
+    try {
+      const decoded = nip19.decode(trimmed);
+      if (decoded.type === 'npub' && HEX_64_RE.test(decoded.data)) {
+        return decoded.data.toLowerCase();
+      }
+      if (decoded.type === 'nprofile' && HEX_64_RE.test(decoded.data.pubkey)) {
+        return decoded.data.pubkey.toLowerCase();
+      }
+    } catch {
+      return null;
+    }
+  }
+  return normalizePubkey(trimmed);
+}
+
+interface ConversationRowProps {
+  conversation: DmConversation;
+  selected: boolean;
+  onSelect: (peerPubkey: string) => void;
+}
+
+const ConversationRow: React.FC<ConversationRowProps> = ({
+  conversation,
+  selected,
+  onSelect,
+}) => {
+  const profile = useProfile(conversation.peerPubkey);
+  const name = getDisplayName(conversation.peerPubkey, profile);
+  const previewRaw = conversation.lastMessage.content.replace(/\s+/g, ' ').trim();
+  const preview = conversation.lastMessage.outgoing ? `You: ${previewRaw}` : previewRaw;
+
+  return (
+    <button
+      type="button"
+      className={`dm-conv-row ${selected ? 'active' : ''} ${
+        conversation.unreadCount > 0 ? 'unread' : ''
+      }`}
+      onClick={() => onSelect(conversation.peerPubkey)}
+    >
+      <Avatar pubkey={conversation.peerPubkey} profile={profile} size={36} />
+      <div className="dm-conv-body">
+        <div className="dm-conv-top">
+          <span className="dm-conv-name">{name}</span>
+          <time
+            className="dm-conv-time"
+            title={formatExactTimestamp(conversation.lastMessage.createdAt)}
+          >
+            {formatRelativeTime(conversation.lastMessage.createdAt)}
+          </time>
+        </div>
+        <div className="dm-conv-bottom">
+          <span className="dm-conv-preview">{preview || '(empty message)'}</span>
+          {conversation.unreadCount > 0 && (
+            <span
+              className="dm-unread-badge"
+              aria-label={`${conversation.unreadCount} unread messages`}
+            >
+              {conversation.unreadCount}
+            </span>
+          )}
+        </div>
+      </div>
+    </button>
+  );
+};
+
+interface DraftConversationRowProps {
+  peerPubkey: string;
+  selected: boolean;
+  onSelect: (peerPubkey: string) => void;
+}
+
+const DraftConversationRow: React.FC<DraftConversationRowProps> = ({
+  peerPubkey,
+  selected,
+  onSelect,
+}) => {
+  const profile = useProfile(peerPubkey);
+  const name = getDisplayName(peerPubkey, profile);
+
+  return (
+    <button
+      type="button"
+      className={`dm-conv-row dm-conv-row-draft ${selected ? 'active' : ''}`}
+      onClick={() => onSelect(peerPubkey)}
+    >
+      <Avatar pubkey={peerPubkey} profile={profile} size={36} />
+      <div className="dm-conv-body">
+        <div className="dm-conv-top">
+          <span className="dm-conv-name">{name}</span>
+          <span className="badge badge-gold">NEW</span>
+        </div>
+        <div className="dm-conv-bottom">
+          <span className="dm-conv-preview">Start a private conversation…</span>
+        </div>
+      </div>
+    </button>
+  );
+};
+
+interface MemberSuggestionRowProps {
+  memberPubkey: string;
+  postCount: number;
+  onPick: (peerPubkey: string) => void;
+}
+
+const MemberSuggestionRow: React.FC<MemberSuggestionRowProps> = ({
+  memberPubkey,
+  postCount,
+  onPick,
+}) => {
+  const profile = useProfile(memberPubkey);
+  const name = getDisplayName(memberPubkey, profile);
+
+  return (
+    <button
+      type="button"
+      className="dm-member-pick"
+      onClick={() => onPick(memberPubkey)}
+    >
+      <Avatar pubkey={memberPubkey} profile={profile} size={24} />
+      <span className="dm-member-pick-name">{name}</span>
+      <span className="dm-member-pick-meta">
+        {postCount} {postCount === 1 ? 'post' : 'posts'}
+      </span>
+    </button>
+  );
+};
+
+export function MessagesPage({
+  peerPubkeyParam,
+  onNavigate,
+  onOpenAuth,
+}: MessagesPageProps): ReactElement {
+  const { pubkey } = useAuth();
+  const { isWhitelistedConnected } = useRelay();
+  const { postCountByAuthor } = useForum();
+  const {
+    conversations,
+    messagesByPeer,
+    loading,
+    decrypting,
+    nip44Supported,
+    decryptError,
+    sendDirectMessage,
+    markConversationRead,
+    setActivePeerPubkey,
+    retryDecrypt,
+  } = useMessages();
+
+  const navigateTo = useCallback(
+    (nextPath: string) => {
+      if (onNavigate) {
+        onNavigate(nextPath);
+        return;
+      }
+      const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
+      if (typeof window !== 'undefined') {
+        if (window.location.pathname !== normalized) {
+          window.history.pushState(null, '', normalized);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }
+        window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      }
+    },
+    [onNavigate],
+  );
+
+  const handleOpenAuth = useCallback(() => {
+    if (onOpenAuth) {
+      onOpenAuth();
+      return;
+    }
+    navigateTo('/access');
+  }, [onOpenAuth, navigateTo]);
+
+  const routePeerPubkey = useMemo(
+    () => decodePeerPubkey(peerPubkeyParam),
+    [peerPubkeyParam],
+  );
+  const invalidRoutePeer = Boolean(peerPubkeyParam && !routePeerPubkey);
+
+  const [selectedPeer, setSelectedPeer] = useState<string | null>(routePeerPubkey);
+  const [newDmOpen, setNewDmOpen] = useState(false);
+  const [newRecipientInput, setNewRecipientInput] = useState('');
+  const [newRecipientError, setNewRecipientError] = useState<string | null>(null);
+  const [draftText, setDraftText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Sync URL param changes into active peer state
+  useEffect(() => {
+    if (routePeerPubkey) {
+      setSelectedPeer(routePeerPubkey);
+      setNewDmOpen(false);
+      setNewRecipientError(null);
+    } else if (peerPubkeyParam === undefined) {
+      setSelectedPeer(null);
+    }
+  }, [routePeerPubkey, peerPubkeyParam]);
+
+  // Keep MessagesContext informed of the active conversation & auto-mark read
+  useEffect(() => {
+    if (!pubkey || !isWhitelistedConnected) {
+      setActivePeerPubkey(null);
+      return;
+    }
+    setActivePeerPubkey(selectedPeer);
+    if (selectedPeer) {
+      markConversationRead(selectedPeer);
+    }
+  }, [
+    pubkey,
+    isWhitelistedConnected,
+    selectedPeer,
+    setActivePeerPubkey,
+    markConversationRead,
+  ]);
+
+  // Clear active peer on unmount
+  useEffect(() => {
+    return () => {
+      setActivePeerPubkey(null);
+    };
+  }, [setActivePeerPubkey]);
+
+  const activeMessages = useMemo(
+    () => (selectedPeer ? (messagesByPeer.get(selectedPeer) ?? []) : []),
+    [messagesByPeer, selectedPeer],
+  );
+
+  const activePeerProfile = useProfile(selectedPeer);
+
+  // Hydrate known forum members for the "+ New Message" picker
+  const knownMembers = useMemo(() => {
+    const entries: Array<{ pubkey: string; postCount: number }> = [];
+    for (const [pk, count] of postCountByAuthor.entries()) {
+      if (pubkey && pk === pubkey) continue;
+      entries.push({ pubkey: pk, postCount: count });
+    }
+    entries.sort((a, b) => b.postCount - a.postCount || a.pubkey.localeCompare(b.pubkey));
+    return entries;
+  }, [postCountByAuthor, pubkey]);
+
+  const knownMemberPubkeys = useMemo(
+    () => knownMembers.slice(0, 40).map((m) => m.pubkey),
+    [knownMembers],
+  );
+  useHydrateProfiles(knownMemberPubkeys);
+
+  const filteredMembers = useMemo(() => {
+    const q = newRecipientInput.trim().toLowerCase();
+    if (!q) return knownMembers.slice(0, 8);
+    return knownMembers
+      .filter((m) => {
+        const prof = profilePool.getCached(m.pubkey);
+        const name = (prof?.displayName ?? prof?.name ?? '').toLowerCase();
+        const nip05 = (prof?.nip05 ?? '').toLowerCase();
+        const npub = (() => {
+          try {
+            return pubkeyToNpub(m.pubkey).toLowerCase();
+          } catch {
+            return '';
+          }
+        })();
+        return (
+          m.pubkey.includes(q) ||
+          npub.includes(q) ||
+          name.includes(q) ||
+          nip05.includes(q)
+        );
+      })
+      .slice(0, 8);
+  }, [knownMembers, newRecipientInput]);
+
+  // Auto-scroll to bottom when opening a thread or receiving/sending messages
+  useEffect(() => {
+    if (!selectedPeer) return;
+    threadEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+  }, [selectedPeer, activeMessages.length]);
+
+  const handleSelectPeer = useCallback(
+    (peerPubkey: string) => {
+      setSelectedPeer(peerPubkey);
+      setNewDmOpen(false);
+      setNewRecipientError(null);
+      setSendError(null);
+      markConversationRead(peerPubkey);
+      navigateTo(`/messages/${peerPubkey}`);
+    },
+    [markConversationRead, navigateTo],
+  );
+
+  const handleBackToList = useCallback(() => {
+    setSelectedPeer(null);
+    setSendError(null);
+    navigateTo('/messages');
+  }, [navigateTo]);
+
+  const handleStartNewConversation = useCallback(
+    (e: FormEvent) => {
+      e.preventDefault();
+      const decoded = decodePeerPubkey(newRecipientInput);
+      if (!decoded) {
+        setNewRecipientError('Enter a valid npub1…, nprofile1…, or 64-character hex pubkey.');
+        return;
+      }
+      setNewRecipientInput('');
+      setNewRecipientError(null);
+      handleSelectPeer(decoded);
+    },
+    [newRecipientInput, handleSelectPeer],
+  );
+
+  const handleSend = useCallback(async () => {
+    if (!selectedPeer || !draftText.trim() || sending || !nip44Supported) return;
+    setSending(true);
+    setSendError(null);
+    try {
+      await sendDirectMessage(selectedPeer, draftText.trim());
+      setDraftText('');
+      composerRef.current?.focus();
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Failed to send private message.');
+    } finally {
+      setSending(false);
+    }
+  }, [selectedPeer, draftText, sending, nip44Supported, sendDirectMessage]);
+
+  const handleFormSubmit = useCallback(
+    (e: FormEvent) => {
+      e.preventDefault();
+      void handleSend();
+    },
+    [handleSend],
+  );
+
+  const handleComposerKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        void handleSend();
+      }
+    },
+    [handleSend],
+  );
+
+  if (!pubkey || !isWhitelistedConnected) {
+    return (
+      <div className="container page-section">
+        <RelayAccessDeclined
+          resourceLabel="private messages"
+          onOpenAuth={handleOpenAuth}
+          onNavigate={navigateTo}
+        />
+      </div>
+    );
+  }
+
+  const hasExistingConversation = Boolean(
+    selectedPeer && conversations.some((c) => c.peerPubkey === selectedPeer),
+  );
+
+  const activePeerDisplayName = selectedPeer
+    ? getDisplayName(selectedPeer, activePeerProfile)
+    : '';
+  const activePeerNpub = selectedPeer
+    ? (() => {
+        try {
+          return pubkeyToNpub(selectedPeer);
+        } catch {
+          return selectedPeer;
+        }
+      })()
+    : '';
+
+  return (
+    <div className="container page-section dm-page">
+      <nav className="breadcrumb" aria-label="Breadcrumb">
+        <a
+          href="/"
+          onClick={(e) => {
+            e.preventDefault();
+            navigateTo('/');
+          }}
+        >
+          FORUMS
+        </a>
+        <span className="sep">/</span>
+        <span>PRIVATE MESSAGES</span>
+      </nav>
+
+      <header className="dm-masthead">
+        <div>
+          <div className="eyebrow">NIP-17 ENCRYPTED · SINGLE RELAY ONLY</div>
+          <h1 className="dm-h1">
+            Private <em>Messages</em>
+          </h1>
+        </div>
+        <div className="dm-masthead-meta">
+          <span className="badge badge-olive">NIP-44 GIFT WRAP</span>
+          <span className="badge badge-neutral">
+            {conversations.length} {conversations.length === 1 ? 'THREAD' : 'THREADS'}
+          </span>
+        </div>
+      </header>
+
+      {!nip44Supported && (
+        <div className="callout dm-banner" role="alert">
+          <div className="mono-label" style={{ color: 'var(--rust)', marginBottom: '0.25rem' }}>
+            NIP-44 ENCRYPTION UNAVAILABLE
+          </div>
+          Your active Nostr signer does not support <code className="inline-code">nip44</code>{' '}
+          encryption, which is required for NIP-17 private messages. Upgrade your NIP-07 browser
+          extension (e.g. Alby or nos2x-fox) or sign in with a NIP-46 bunker signer.
+        </div>
+      )}
+
+      {decryptError && nip44Supported && (
+        <div className="callout callout-gold dm-banner dm-banner-row" role="alert">
+          <div>
+            <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.2rem' }}>
+              DECRYPTION NOTICE
+            </div>
+            <span>{decryptError}</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-xs btn-subtle"
+            onClick={retryDecrypt}
+            disabled={decrypting}
+          >
+            {decrypting ? 'DECRYPTING…' : 'RETRY DECRYPT ↻'}
+          </button>
+        </div>
+      )}
+
+      {invalidRoutePeer && (
+        <div className="callout dm-banner" role="alert">
+          <code className="inline-code">{peerPubkeyParam?.slice(0, 64)}</code> is not a valid Nostr
+          public key. Select a conversation or enter a valid <code className="inline-code">npub</code>.
+        </div>
+      )}
+
+      <div className={`dm-shell panel-elevated ${selectedPeer ? 'dm-shell--thread-open' : ''}`}>
+        {/* Left pane: Conversation list + New Message picker */}
+        <aside className="dm-sidebar" aria-label="Conversations">
+          <div className="dm-sidebar-head">
+            <span className="mono-label">
+              CONVERSATIONS {loading || decrypting ? '· SYNCING…' : `(${conversations.length})`}
+            </span>
+            <button
+              type="button"
+              className={`btn btn-xs ${newDmOpen ? 'btn-rust-outline' : 'btn-subtle'}`}
+              onClick={() => {
+                setNewDmOpen((open) => !open);
+                setNewRecipientError(null);
+              }}
+            >
+              {newDmOpen ? 'CLOSE ×' : '+ NEW'}
+            </button>
+          </div>
+
+          {newDmOpen && (
+            <div className="dm-new-box">
+              <form onSubmit={handleStartNewConversation} className="dm-new-form">
+                <label htmlFor="dm-new-recipient" className="field-label">
+                  RECIPIENT NPUB / HEX OR SEARCH MEMBER
+                </label>
+                <div className="dm-new-input-row">
+                  <input
+                    id="dm-new-recipient"
+                    type="text"
+                    className="input input-mono"
+                    placeholder="npub1… / nprofile1… / hex / name"
+                    value={newRecipientInput}
+                    onChange={(e) => {
+                      setNewRecipientInput(e.target.value);
+                      if (newRecipientError) setNewRecipientError(null);
+                    }}
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-sm"
+                    disabled={!newRecipientInput.trim()}
+                  >
+                    OPEN →
+                  </button>
+                </div>
+                {newRecipientError && (
+                  <div className="dm-inline-error" role="alert">
+                    {newRecipientError}
+                  </div>
+                )}
+              </form>
+
+              {filteredMembers.length > 0 && (
+                <div className="dm-member-suggestions">
+                  <div className="mono-micro muted" style={{ marginBottom: '0.35rem' }}>
+                    FORUM MEMBERS
+                  </div>
+                  <div className="dm-member-list">
+                    {filteredMembers.map((m) => (
+                      <MemberSuggestionRow
+                        key={m.pubkey}
+                        memberPubkey={m.pubkey}
+                        postCount={m.postCount}
+                        onPick={handleSelectPeer}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="dm-conv-list">
+            {selectedPeer && !hasExistingConversation && (
+              <DraftConversationRow
+                peerPubkey={selectedPeer}
+                selected
+                onSelect={handleSelectPeer}
+              />
+            )}
+
+            {conversations.map((conv) => (
+              <ConversationRow
+                key={conv.peerPubkey}
+                conversation={conv}
+                selected={selectedPeer === conv.peerPubkey}
+                onSelect={handleSelectPeer}
+              />
+            ))}
+
+            {conversations.length === 0 && !selectedPeer && (
+              <div className="dm-sidebar-empty">
+                {loading || decrypting ? (
+                  <span className="mono-label muted">SYNCING ENCRYPTED MESSAGES…</span>
+                ) : (
+                  <>
+                    <p>No private messages yet.</p>
+                    <p className="muted" style={{ fontSize: '0.88rem', marginTop: '0.35rem' }}>
+                      Click <strong>+ NEW</strong> above or visit any member&apos;s profile to send
+                      an encrypted NIP-17 message.
+                    </p>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </aside>
+
+        {/* Right pane: Active conversation thread & composer */}
+        <section className="dm-thread" aria-label="Message thread">
+          {!selectedPeer ? (
+            <div className="dm-thread-empty">
+              <div className="eyebrow" style={{ marginBottom: '0.6rem' }}>
+                END-TO-END ENCRYPTED
+              </div>
+              <h2 className="display" style={{ fontSize: '2rem', marginBottom: '0.5rem' }}>
+                Select a <em>conversation</em>
+              </h2>
+              <p className="muted" style={{ maxWidth: '42ch', marginBottom: '1.25rem' }}>
+                All private messages use NIP-17 gift wraps encrypted with NIP-44 and stay confined
+                exclusively to this Scruple Talk relay.
+              </p>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => setNewDmOpen(true)}
+              >
+                + NEW PRIVATE MESSAGE
+              </button>
+            </div>
+          ) : (
+            <>
+              <header className="dm-thread-head">
+                <div className="dm-thread-peer">
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-subtle dm-mobile-back"
+                    onClick={handleBackToList}
+                  >
+                    ← INBOX
+                  </button>
+                  <Avatar pubkey={selectedPeer} profile={activePeerProfile} size={38} />
+                  <div className="dm-thread-peer-meta">
+                    <div className="dm-thread-peer-name">
+                      <AuthorName
+                        pubkey={selectedPeer}
+                        profile={activePeerProfile}
+                        showCount={false}
+                        onNavigate={navigateTo}
+                      />
+                    </div>
+                    <div className="dm-thread-peer-handle">
+                      {activePeerProfile?.nip05 ? (
+                        <span className="post-author-nip05">✓ {activePeerProfile.nip05}</span>
+                      ) : (
+                        <span>{truncateNpub(activePeerNpub, 12, 8)}</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="dm-thread-head-actions">
+                  <span className="badge badge-olive hide-xs">NIP-17 · RELAY ONLY</span>
+                  <a
+                    href={`/u/${selectedPeer}`}
+                    className="btn btn-xs btn-subtle"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      navigateTo(`/u/${selectedPeer}`);
+                    }}
+                  >
+                    PROFILE →
+                  </a>
+                </div>
+              </header>
+
+              <div className="dm-messages" role="log" aria-live="polite">
+                {activeMessages.length === 0 ? (
+                  <div className="dm-messages-empty">
+                    {loading || decrypting ? (
+                      <span className="mono-label muted">CHECKING ENCRYPTED HISTORY…</span>
+                    ) : (
+                      <>
+                        <p>
+                          No messages with <strong>{activePeerDisplayName}</strong> yet.
+                        </p>
+                        <p className="muted" style={{ fontSize: '0.88rem', marginTop: '0.35rem' }}>
+                          Send the first NIP-17 encrypted message below.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  activeMessages.map((msg) => (
+                    <article
+                      key={msg.id}
+                      className={`dm-bubble ${msg.outgoing ? 'dm-bubble--out' : 'dm-bubble--in'}`}
+                    >
+                      <div className="dm-bubble-meta">
+                        <span className="mono-micro">
+                          {msg.outgoing ? 'YOU' : activePeerDisplayName}
+                        </span>
+                        <time
+                          className="dm-bubble-time"
+                          title={formatExactTimestamp(msg.createdAt)}
+                        >
+                          {formatRelativeTime(msg.createdAt)}
+                        </time>
+                      </div>
+                      <div className="dm-bubble-content">
+                        <ContentRenderer
+                          content={msg.content}
+                          onOpenTopic={(id) => navigateTo(`/t/${id}`)}
+                        />
+                      </div>
+                    </article>
+                  ))
+                )}
+                <div ref={threadEndRef} />
+              </div>
+
+              <form className="dm-composer" onSubmit={handleFormSubmit}>
+                {sendError && (
+                  <div className="callout dm-composer-error" role="alert">
+                    {sendError}
+                  </div>
+                )}
+                <label htmlFor="dm-composer-input" className="field-label" style={{ marginBottom: '0.35rem' }}>
+                  ENCRYPTED MESSAGE TO {activePeerDisplayName.toUpperCase()}
+                </label>
+                <div className="dm-composer-row">
+                  <textarea
+                    ref={composerRef}
+                    id="dm-composer-input"
+                    className="textarea dm-composer-textarea"
+                    rows={2}
+                    placeholder={
+                      nip44Supported
+                        ? `Write a private message to ${activePeerDisplayName}… (Enter to send, Shift+Enter for new line)`
+                        : 'NIP-44 encryption is required to send messages.'
+                    }
+                    value={draftText}
+                    onChange={(e) => setDraftText(e.target.value)}
+                    onKeyDown={handleComposerKeyDown}
+                    disabled={sending || !nip44Supported}
+                  />
+                  <button
+                    type="submit"
+                    className="btn dm-send-btn"
+                    disabled={sending || !draftText.trim() || !nip44Supported}
+                  >
+                    {sending ? 'ENCRYPTING…' : 'SEND →'}
+                  </button>
+                </div>
+                <div className="dm-composer-hint">
+                  <span className="status-dot status-dot-olive" />
+                  <span>
+                    NIP-17 gift wrap · NIP-70 protected · published only to this exclusive relay
+                  </span>
+                </div>
+              </form>
+            </>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export default MessagesPage;

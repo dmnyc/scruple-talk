@@ -6,12 +6,15 @@ import { NewTopicModal } from './components/NewTopicModal';
 import { CategoryPage } from './pages/CategoryPage';
 import { ForumIndexPage } from './pages/ForumIndexPage';
 import { LatestTopicsPage } from './pages/LatestTopicsPage';
+import { MessagesPage } from './pages/MessagesPage';
 import { PaywallPage } from './pages/PaywallPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { TopicPage } from './pages/TopicPage';
 import { AuthProvider } from './state/AuthContext';
 import { ConfigProvider } from './state/ConfigContext';
 import { ForumProvider } from './state/ForumContext';
+import { MessagesProvider } from './state/MessagesContext';
+import { NotificationsProvider } from './state/NotificationsContext';
 import { RelayProvider } from './state/RelayContext';
 
 type RouteMatch =
@@ -20,7 +23,8 @@ type RouteMatch =
   | { view: 'access' }
   | { view: 'category'; slug: string }
   | { view: 'topic'; topicId: string }
-  | { view: 'profile'; pubkeyParam: string };
+  | { view: 'profile'; pubkeyParam: string }
+  | { view: 'messages'; peerPubkeyParam?: string };
 
 function readCurrentPath(): string {
   if (typeof window === 'undefined') return '/';
@@ -49,6 +53,15 @@ function matchRoute(path: string): RouteMatch {
   const profileMatch = clean.match(/^\/(?:u|p|people)\/([^/]+)$/);
   if (profileMatch) {
     return { view: 'profile', pubkeyParam: decodeURIComponent(profileMatch[1]) };
+  }
+
+  if (clean === '/messages') {
+    return { view: 'messages' };
+  }
+
+  const dmMatch = clean.match(/^\/messages\/([^/]+)$/);
+  if (dmMatch) {
+    return { view: 'messages', peerPubkeyParam: decodeURIComponent(dmMatch[1]) };
   }
 
   return { view: 'index' };
@@ -131,6 +144,14 @@ const AppShell: React.FC = () => {
           />
         )}
 
+        {route.view === 'messages' && (
+          <MessagesPage
+            peerPubkeyParam={route.peerPubkeyParam}
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        )}
+
         {route.view === 'access' && <PaywallPage onNavigate={navigate} />}
       </main>
 
@@ -157,7 +178,11 @@ export const App: React.FC = () => (
     <AuthProvider>
       <RelayProvider>
         <ForumProvider>
-          <AppShell />
+          <MessagesProvider>
+            <NotificationsProvider>
+              <AppShell />
+            </NotificationsProvider>
+          </MessagesProvider>
         </ForumProvider>
       </RelayProvider>
     </AuthProvider>

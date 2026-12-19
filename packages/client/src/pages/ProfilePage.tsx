@@ -10,6 +10,7 @@ import { AuthorName } from '../components/AuthorName';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
 import { copyToClipboard, formatExactTimestamp, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
+import { useAuth } from '../state/AuthContext';
 import { useConfig } from '../state/ConfigContext';
 import { useForum } from '../state/ForumContext';
 import { useRelay } from '../state/RelayContext';
@@ -49,6 +50,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   onOpenAuth,
 }) => {
   const pubkey = useMemo(() => normalizePubkey(pubkeyParam), [pubkeyParam]);
+  const { pubkey: viewerPubkey } = useAuth();
   const { config } = useConfig();
   const { isWhitelistedConnected, subscribe } = useRelay();
   const { topics, topicsById, repliesById, reactionsByAuthorPubkey, ingestEvent } = useForum();
@@ -227,6 +229,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   }
 
   const displayName = getDisplayName(pubkey, profile);
+  const canDirectMessage = Boolean(viewerPubkey) && viewerPubkey !== pubkey;
   const npub = (() => {
     try {
       return pubkeyToNpub(pubkey);
@@ -280,17 +283,34 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             {profile?.about && <p className="profile-about">{profile.about}</p>}
           </div>
         </div>
-        <ul className="profile-stats">
-          <li>
-            <strong>{myTopics.length}</strong> {myTopics.length === 1 ? 'TOPIC' : 'TOPICS'}
-          </li>
-          <li>
-            <strong>{myReplies.length}</strong> {myReplies.length === 1 ? 'REPLY' : 'REPLIES'}
-          </li>
-          <li>
-            <strong>{myReactions.length}</strong> REACTIONS GIVEN
-          </li>
-        </ul>
+        <div className="profile-masthead-aside">
+          <ul className="profile-stats">
+            <li>
+              <strong>{myTopics.length}</strong> {myTopics.length === 1 ? 'TOPIC' : 'TOPICS'}
+            </li>
+            <li>
+              <strong>{myReplies.length}</strong> {myReplies.length === 1 ? 'REPLY' : 'REPLIES'}
+            </li>
+            <li>
+              <strong>{myReactions.length}</strong> REACTIONS GIVEN
+            </li>
+          </ul>
+          {canDirectMessage && (
+            <div className="profile-masthead-actions">
+              <a
+                href={`/messages/${pubkey}`}
+                className="btn btn-sm profile-dm-btn"
+                data-testid="profile-dm-button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigate(`/messages/${pubkey}`);
+                }}
+              >
+                SEND PRIVATE MESSAGE →
+              </a>
+            </div>
+          )}
+        </div>
       </header>
 
       {profileLoading && postRows.length === 0 && reactionRows.length === 0 ? (

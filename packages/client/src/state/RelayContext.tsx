@@ -21,6 +21,7 @@ interface RelayContextValue {
   reconnect: () => void;
   subscribe: (subId: string, filters: NostrFilter[], handlers: SubscriptionHandlers) => () => void;
   publishEvent: (template: UnsignedEventTemplate) => Promise<NostrEvent>;
+  publishSignedEvent: (signed: NostrEvent) => Promise<NostrEvent>;
 }
 
 const RelayContext = createContext<RelayContextValue | null>(null);
@@ -77,6 +78,10 @@ export const RelayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return clientRef.current!.publish(template);
   }, []);
 
+  const publishSignedEvent = useCallback((signed: NostrEvent) => {
+    return clientRef.current!.publishSignedEvent(signed);
+  }, []);
+
   return (
     <RelayContext.Provider
       value={{
@@ -91,6 +96,7 @@ export const RelayProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         reconnect,
         subscribe,
         publishEvent,
+        publishSignedEvent,
       }}
     >
       {children}

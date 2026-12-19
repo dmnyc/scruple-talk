@@ -12,14 +12,23 @@ export type SignerMode = 'nip07' | 'nip46';
 
 export interface NostrSigner {
   readonly mode: SignerMode;
+  readonly supportsNip44: boolean;
   getPublicKey(): Promise<string>;
   signEvent(template: UnsignedEventTemplate): Promise<NostrEvent>;
+  nip44Encrypt(peerPubkey: string, plaintext: string): Promise<string>;
+  nip44Decrypt(peerPubkey: string, ciphertext: string): Promise<string>;
   disconnect(): Promise<void>;
+}
+
+export interface WindowNostrNip44 {
+  encrypt(pubkey: string, plaintext: string): Promise<string>;
+  decrypt(pubkey: string, ciphertext: string): Promise<string>;
 }
 
 export interface WindowNostr {
   getPublicKey(): Promise<string>;
   signEvent(event: UnsignedEventTemplate): Promise<NostrEvent>;
+  nip44?: WindowNostrNip44;
 }
 
 declare global {
@@ -194,6 +203,49 @@ export class Nip07Signer implements NostrSigner {
     return signed;
   }
 
+  get supportsNip44(): boolean {
+    return (
+      typeof this.provider.nip44 === 'object' &&
+      this.provider.nip44 !== null &&
+      typeof this.provider.nip44.encrypt === 'function' &&
+      typeof this.provider.nip44.decrypt === 'function'
+    );
+  }
+
+  async nip44Encrypt(peerPubkey: string, plaintext: string): Promise<string> {
+    if (!this.supportsNip44) {
+      throw new Error(
+        'Your NIP-07 browser extension does not support NIP-44 encryption (required for NIP-17 private messages). Update your extension or sign in via bunker://.',
+      );
+    }
+    const normalizedPeer = normalizePubkey(peerPubkey);
+    if (!normalizedPeer) {
+      throw new Error('Invalid recipient public key for NIP-44 encryption.');
+    }
+    const ciphertext = await this.provider.nip44!.encrypt(normalizedPeer, plaintext);
+    if (typeof ciphertext !== 'string' || ciphertext.length === 0) {
+      throw new Error('NIP-07 extension returned an invalid NIP-44 ciphertext.');
+    }
+    return ciphertext;
+  }
+
+  async nip44Decrypt(peerPubkey: string, ciphertext: string): Promise<string> {
+    if (!this.supportsNip44) {
+      throw new Error(
+        'Your NIP-07 browser extension does not support NIP-44 decryption (required for NIP-17 private messages). Update your extension or sign in via bunker://.',
+      );
+    }
+    const normalizedPeer = normalizePubkey(peerPubkey);
+    if (!normalizedPeer) {
+      throw new Error('Invalid sender public key for NIP-44 decryption.');
+    }
+    const plaintext = await this.provider.nip44!.decrypt(normalizedPeer, ciphertext);
+    if (typeof plaintext !== 'string') {
+      throw new Error('NIP-07 extension returned an invalid NIP-44 plaintext.');
+    }
+    return plaintext;
+  }
+
   async disconnect(): Promise<void> {
     this.cachedPubkey = null;
   }
@@ -210,6 +262,7 @@ export interface Nip46ConnectOptions {
 
 export class Nip46BunkerSigner implements NostrSigner {
   readonly mode: SignerMode = 'nip46';
+  readonly supportsNip44 = true;
   readonly bunkerUri: string;
   readonly clientSecretKeyHex: string;
 
@@ -330,6 +383,46 @@ export class Nip46BunkerSigner implements NostrSigner {
         throw new Error('Remote signer timed out waiting for signature approval.');
       }
       throw new Error(`Remote signer rejected signature: ${msg}`);
+    }
+  }
+
+  async nip44Encrypt(peerPubkey: string, plaintext: string): Promise<string> {
+    const normalizedPeer = normalizePubkey(peerPubkey);
+    if (!normalizedPeer) {
+      throw new Error('Invalid recipient public key for NIP-44 encryption.');
+    }
+    try {
+      const ciphertext = await this.bunker.nip44Encrypt(normalizedPeer, plaintext);
+      if (typeof ciphertext !== 'string' || ciphertext.length === 0) {
+        throw new Error('Remote signer returned an invalid NIP-44 ciphertext.');
+      }
+      return ciphertext;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/timeout|timed out/i.test(msg)) {
+        throw new Error('Remote signer timed out waiting for NIP-44 encryption approval.');
+      }
+      throw new Error(`Remote signer NIP-44 encryption failed: ${msg}`);
+    }
+  }
+
+  async nip44Decrypt(peerPubkey: string, ciphertext: string): Promise<string> {
+    const normalizedPeer = normalizePubkey(peerPubkey);
+    if (!normalizedPeer) {
+      throw new Error('Invalid sender public key for NIP-44 decryption.');
+    }
+    try {
+      const plaintext = await this.bunker.nip44Decrypt(normalizedPeer, ciphertext);
+      if (typeof plaintext !== 'string') {
+        throw new Error('Remote signer returned an invalid NIP-44 plaintext.');
+      }
+      return plaintext;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/timeout|timed out/i.test(msg)) {
+        throw new Error('Remote signer timed out waiting for NIP-44 decryption approval.');
+      }
+      throw new Error(`Remote signer NIP-44 decryption failed: ${msg}`);
     }
   }
 

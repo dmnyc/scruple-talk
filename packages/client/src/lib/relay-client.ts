@@ -329,6 +329,33 @@ export class ExclusiveRelayClient {
    * and waits for the relay `OK` response.
    */
   async publish(template: UnsignedEventTemplate, timeoutMs = 60_000): Promise<NostrEvent> {
+    this.assertReadyToPublish();
+    const signed = await signProtectedEvent(this.signer!, template);
+    return this.publishSignedEvent(signed, timeoutMs);
+  }
+
+  /**
+   * Publishes an already-signed Nostr event (e.g. a NIP-17/NIP-59 ephemeral-signed `kind: 1059`
+   * gift wrap) ONLY to this single configured exclusive relay without re-signing with the user's signer.
+   */
+  async publishSignedEvent(signed: NostrEvent, timeoutMs = 60_000): Promise<NostrEvent> {
+    this.assertReadyToPublish();
+
+    const okPromise = this.waitForOk(signed.id, timeoutMs);
+    this.sendFrame(['EVENT', signed]);
+
+    const result = await okPromise;
+    if (!result.ok) {
+      if (result.message.startsWith('restricted:')) {
+        this.setState('restricted', { restrictedReason: result.message });
+      }
+      throw new RelayPublishError(result.message || 'Relay rejected event.');
+    }
+
+    return signed;
+  }
+
+  private assertReadyToPublish(): void {
     if (!this.signer) {
       throw new RelayPublishError('auth-required: Sign in before publishing.');
     }
@@ -344,21 +371,6 @@ export class ExclusiveRelayClient {
     if (this.state !== 'authenticated') {
       throw new RelayPublishError('auth-required: Waiting for NIP-42 authentication to complete.');
     }
-
-    const signed = await signProtectedEvent(this.signer, template);
-
-    const okPromise = this.waitForOk(signed.id, timeoutMs);
-    this.sendFrame(['EVENT', signed]);
-
-    const result = await okPromise;
-    if (!result.ok) {
-      if (result.message.startsWith('restricted:')) {
-        this.setState('restricted', { restrictedReason: result.message });
-      }
-      throw new RelayPublishError(result.message || 'Relay rejected event.');
-    }
-
-    return signed;
   }
 
   private handleRawMessage(raw: string): void {

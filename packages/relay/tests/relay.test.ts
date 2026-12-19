@@ -709,7 +709,7 @@ describe('@scruple-talk/relay — Exclusive Paid Nostr Relay', () => {
       };
 
       expect(doc.name).toBe('Scruple Talk');
-      expect(doc.supported_nips).toEqual([1, 9, 11, 22, 25, 42, 70]);
+      expect(doc.supported_nips).toEqual([1, 9, 11, 17, 22, 25, 42, 59, 70]);
       expect(doc.limitation.auth_required).toBe(true);
       expect(doc.limitation.payment_required).toBe(true);
       expect(doc.limitation.restricted_writes).toBe(true);
@@ -830,5 +830,134 @@ describe('@scruple-talk/relay — Exclusive Paid Nostr Relay', () => {
     const futureOk = await aliceWs.publish(futureEvent);
     expect(futureOk[2]).toBe(false);
     expect(futureOk[3]).toMatch(/^invalid: created_at out of allowed range/);
+  });
+
+  it('supports NIP-17/NIP-59 kind 1059 gift wraps with ephemeral pubkeys, NIP-70 ["-"] enforcement, and strict recipient privacy isolation', async () => {
+    const alice = createTestUser();
+    const bob = createTestUser();
+    const eve = createTestUser();
+    const unpaid = createTestUser();
+    whitelistStore.seedPubkeys([alice.pk, bob.pk, eve.pk]);
+
+    const makeGiftWrap = (opts: {
+      tags: string[][];
+      content?: string;
+      createdAt?: number;
+    }): NostrEvent => {
+      const ephemeralSk = generateSecretKey();
+      return finalizeEvent(
+        {
+          kind: NOSTR_KINDS.GIFT_WRAP,
+          created_at: opts.createdAt ?? Math.floor(Date.now() / 1000) - 3600,
+          tags: opts.tags,
+          content: opts.content ?? 'nip44-encrypted-seal-payload',
+        },
+        ephemeralSk,
+      ) as unknown as NostrEvent;
+    };
+
+    const { client: aliceWs, challenge: cAlice } = await connectClient();
+    const { client: bobWs, challenge: cBob } = await connectClient();
+    const { client: eveWs, challenge: cEve } = await connectClient();
+    const { client: unauthWs } = await connectClient();
+    const { client: unpaidWs, challenge: cUnpaid } = await connectClient();
+
+    expect((await aliceWs.authenticate(alice, instance.url, cAlice))[2]).toBe(true);
+    expect((await bobWs.authenticate(bob, instance.url, cBob))[2]).toBe(true);
+    expect((await eveWs.authenticate(eve, instance.url, cEve))[2]).toBe(true);
+    expect((await unpaidWs.authenticate(unpaid, instance.url, cUnpaid))[2]).toBe(true);
+
+    // 1. Unauthenticated connection cannot publish kind 1059
+    const unauthWrap = makeGiftWrap({ tags: [['-'], ['p', bob.pk]] });
+    const unauthOk = await unauthWs.publish(unauthWrap);
+    expect(unauthOk[2]).toBe(false);
+    expect(unauthOk[3]).toMatch(/^auth-required:/);
+
+    // 2. Authenticated but non-whitelisted connection cannot publish kind 1059
+    const unpaidWrap = makeGiftWrap({ tags: [['-'], ['p', bob.pk]] });
+    const unpaidOk = await unpaidWs.publish(unpaidWrap);
+    expect(unpaidOk[2]).toBe(false);
+    expect(unpaidOk[3]).toMatch(/^restricted:/);
+
+    // 3. Gift wrap missing NIP-70 ["-"] protected tag is rejected
+    const noMinusWrap = makeGiftWrap({ tags: [['p', bob.pk]] });
+    const noMinusOk = await aliceWs.publish(noMinusWrap);
+    expect(noMinusOk[2]).toBe(false);
+    expect(noMinusOk[3]).toBe(PROTECTED_TAG_REQUIRED_MESSAGE);
+
+    // 4. Gift wrap missing valid 64-hex recipient `p` tag is rejected
+    const noPTagWrap = makeGiftWrap({ tags: [['-']] });
+    const noPOk = await aliceWs.publish(noPTagWrap);
+    expect(noPOk[2]).toBe(false);
+    expect(noPOk[3]).toMatch(/^invalid: gift wrap must specify a valid recipient p tag/);
+
+    const badPTagWrap = makeGiftWrap({ tags: [['-'], ['p', 'not-a-hex-pubkey']] });
+    const badPOk = await aliceWs.publish(badPTagWrap);
+    expect(badPOk[2]).toBe(false);
+    expect(badPOk[3]).toMatch(/^invalid: gift wrap must specify a valid recipient p tag/);
+
+    // 5. Subscribe Bob and Eve live BEFORE Alice publishes gift wraps to Bob & self-copy to Alice
+    expect(await bobWs.query('bob-dm', { kinds: [NOSTR_KINDS.GIFT_WRAP], '#p': [bob.pk] })).toEqual([]);
+    // Eve attempts both a wildcard 1059 sub and a targeted sub for Bob's pubkey
+    expect(await eveWs.query('eve-all-dm', { kinds: [NOSTR_KINDS.GIFT_WRAP] })).toEqual([]);
+    expect(await eveWs.query('eve-snoop-bob', { kinds: [NOSTR_KINDS.GIFT_WRAP], '#p': [bob.pk] })).toEqual([]);
+
+    const wrapForBob = makeGiftWrap({
+      tags: [['-'], ['p', bob.pk]],
+      content: 'encrypted-seal-for-bob',
+    });
+    const wrapForAliceSelf = makeGiftWrap({
+      tags: [['-'], ['p', alice.pk]],
+      content: 'encrypted-seal-for-alice-self',
+    });
+
+    // Ephemeral pubkeys differ from Alice's authenticated pubkey, yet both are accepted!
+    expect(wrapForBob.pubkey).not.toBe(alice.pk);
+    expect((await aliceWs.publish(wrapForBob))[2]).toBe(true);
+    expect((await aliceWs.publish(wrapForAliceSelf))[2]).toBe(true);
+
+    // 6. Live broadcast: Bob receives wrapForBob immediately
+    const bobLive = await bobWs.nextMessage((m) => m[0] === 'EVENT' && m[1] === 'bob-dm');
+    expect((bobLive[2] as NostrEvent).id).toBe(wrapForBob.id);
+
+    // Eve MUST NOT receive Bob's or Alice's gift wraps on any live subscription
+    await eveWs.expectNoMessage((m) => m[0] === 'EVENT');
+
+    // 7. Historical REQ isolation:
+    // Bob gets ONLY wrapForBob (even if he omits #p or requests Alice's #p)
+    const bobStored = await bobWs.query('bob-hist', { kinds: [NOSTR_KINDS.GIFT_WRAP] });
+    expect(bobStored.map((e) => e.id)).toEqual([wrapForBob.id]);
+
+    const bobSnoopAlice = await bobWs.query('bob-snoop-alice', {
+      kinds: [NOSTR_KINDS.GIFT_WRAP],
+      '#p': [alice.pk],
+    });
+    expect(bobSnoopAlice).toEqual([]);
+
+    // Alice gets ONLY wrapForAliceSelf
+    const aliceStored = await aliceWs.query('alice-hist', {
+      kinds: [NOSTR_KINDS.GIFT_WRAP],
+      '#p': [alice.pk],
+    });
+    expect(aliceStored.map((e) => e.id)).toEqual([wrapForAliceSelf.id]);
+
+    // Eve gets NOTHING via kind filter, id lookup, or catch-all empty filter
+    expect(await eveWs.query('eve-hist-kind', { kinds: [NOSTR_KINDS.GIFT_WRAP] })).toEqual([]);
+    expect(await eveWs.query('eve-hist-id', { ids: [wrapForBob.id, wrapForAliceSelf.id] })).toEqual([]);
+    expect(await eveWs.query('eve-hist-all', {})).toEqual([]);
+
+    // 8. Limit scoping: even with other users' gift wraps stored, limit: 1 for Eve returns Eve's own wrap
+    const wrapForEve = makeGiftWrap({
+      tags: [['-'], ['p', eve.pk]],
+      content: 'encrypted-seal-for-eve',
+      createdAt: Math.floor(Date.now() / 1000) - 7200, // older than Bob/Alice wraps
+    });
+    expect((await aliceWs.publish(wrapForEve))[2]).toBe(true);
+
+    const eveLimited = await eveWs.query('eve-limit-1', {
+      kinds: [NOSTR_KINDS.GIFT_WRAP],
+      limit: 1,
+    });
+    expect(eveLimited.map((e) => e.id)).toEqual([wrapForEve.id]);
   });
 });

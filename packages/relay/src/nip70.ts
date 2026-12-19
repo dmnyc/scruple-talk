@@ -1,4 +1,6 @@
-import { hasProtectedTag, type NostrEvent } from '@scruple-talk/shared';
+import { hasProtectedTag, NOSTR_KINDS, type NostrEvent } from '@scruple-talk/shared';
+
+const LOWER_HEX_64_RE = /^[0-9a-f]{64}$/;
 
 export const PROTECTED_TAG_REQUIRED_MESSAGE =
   'blocked: only protected events ("-" tag) are accepted';
@@ -9,6 +11,9 @@ export const PROTECTED_AUTHOR_MISMATCH_MESSAGE =
 export const PROTECTED_AUTHOR_NOT_WHITELISTED_MESSAGE =
   'restricted: event author pubkey is not whitelisted';
 
+export const GIFT_WRAP_RECIPIENT_REQUIRED_MESSAGE =
+  'invalid: gift wrap must specify a valid recipient p tag';
+
 export type Nip70ValidationResult =
   | { ok: true }
   | { ok: false; message: string };
@@ -17,13 +22,16 @@ export type Nip70ValidationResult =
  * Strict NIP-70 protected-event enforcement:
  * 1. Event MUST include an exact `["-"]` tag; otherwise rejected with
  *    `blocked: only protected events ("-" tag) are accepted`.
- * 2. Event author `event.pubkey` MUST match an authenticated pubkey on the
- *    current connection (preventing publishing events authored by another pubkey).
- * 3. If an `isAuthorWhitelisted` predicate is provided, `event.pubkey` itself
- *    MUST be whitelisted.
+ * 2. For NIP-59/NIP-17 gift wraps (`kind: 1059`), `event.pubkey` is a one-time
+ *    ephemeral keypair, so author-pubkey matching is replaced by verifying:
+ *    - At least one valid 64-char lowercase hex `["p", recipientPubkey]` tag is present.
+ *    - The connection has at least one authenticated pubkey (and whitelisted if predicate supplied).
+ * 3. For all other event kinds:
+ *    - `event.pubkey` MUST match an authenticated pubkey on the current connection.
+ *    - If an `isAuthorWhitelisted` predicate is provided, `event.pubkey` itself MUST be whitelisted.
  */
 export function validateNip70Event(
-  event: Pick<NostrEvent, 'pubkey' | 'tags'>,
+  event: Pick<NostrEvent, 'pubkey' | 'tags'> & { kind?: number },
   authedPubkeys: ReadonlySet<string> | string,
   isAuthorWhitelisted?: (pubkey: string) => boolean,
 ): Nip70ValidationResult {
@@ -32,6 +40,41 @@ export function validateNip70Event(
       ok: false,
       message: PROTECTED_TAG_REQUIRED_MESSAGE,
     };
+  }
+
+  if (event.kind === NOSTR_KINDS.GIFT_WRAP) {
+    const hasRecipient = event.tags.some(
+      (tag) => tag.length >= 2 && tag[0] === 'p' && LOWER_HEX_64_RE.test(tag[1]),
+    );
+    if (!hasRecipient) {
+      return {
+        ok: false,
+        message: GIFT_WRAP_RECIPIENT_REQUIRED_MESSAGE,
+      };
+    }
+
+    const authedList =
+      typeof authedPubkeys === 'string'
+        ? authedPubkeys.length > 0
+          ? [authedPubkeys]
+          : []
+        : Array.from(authedPubkeys);
+
+    if (authedList.length === 0) {
+      return {
+        ok: false,
+        message: PROTECTED_AUTHOR_MISMATCH_MESSAGE,
+      };
+    }
+
+    if (isAuthorWhitelisted && !authedList.some((pk) => isAuthorWhitelisted(pk))) {
+      return {
+        ok: false,
+        message: PROTECTED_AUTHOR_NOT_WHITELISTED_MESSAGE,
+      };
+    }
+
+    return { ok: true };
   }
 
   const authorMatches =
