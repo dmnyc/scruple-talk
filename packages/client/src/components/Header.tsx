@@ -64,6 +64,8 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
   const displayName = pubkey ? getDisplayName(pubkey, profile) : '';
   const isForumsActive =
     currentPath === '/' || currentPath.startsWith('/c/') || currentPath.startsWith('/t/');
+  const isLeaderboardsActive =
+    currentPath === '/leaderboards' || currentPath === '/leaderboard';
   const isMessagesActive =
     currentPath === '/messages' || currentPath.startsWith('/messages/');
 
@@ -97,6 +99,14 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
           >
             LATEST
           </a>
+          <a
+            href="/leaderboards"
+            className={`nav-link ${isLeaderboardsActive ? 'active' : ''}`}
+            data-testid="nav-leaderboards-link"
+            onClick={(e) => navClick(e, '/leaderboards')}
+          >
+            LEADERBOARDS
+          </a>
           {isLoggedIn && (
             <a
               href="/messages"
@@ -121,22 +131,6 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
             onClick={(e) => navClick(e, '/access')}
           >
             ADMISSION
-          </a>
-          <a
-            href="https://scruple.money"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="nav-link"
-          >
-            SCRUPLE.MONEY<span className="ext-arrow">↗</span>
-          </a>
-          <a
-            href="https://explorer.scruple.money"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="nav-link"
-          >
-            EXPLORER<span className="ext-arrow">↗</span>
           </a>
         </nav>
 
@@ -355,13 +349,22 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
               <span className="idx">02</span>
               <span className="label">Latest Topics</span>
             </a>
+            <a
+              href="/leaderboards"
+              className="mobile-nav-link"
+              data-testid="mobile-nav-leaderboards-link"
+              onClick={(e) => navClick(e, '/leaderboards')}
+            >
+              <span className="idx">03</span>
+              <span className="label">Leaderboards</span>
+            </a>
             {isLoggedIn && (
               <a
                 href="/messages"
                 className="mobile-nav-link"
                 onClick={(e) => navClick(e, '/messages')}
               >
-                <span className="idx">03</span>
+                <span className="idx">04</span>
                 <span className="label">
                   Messages
                   {totalUnreadDms > 0 && (
@@ -373,17 +376,8 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
               </a>
             )}
             <a href="/access" className="mobile-nav-link" onClick={(e) => navClick(e, '/access')}>
-              <span className="idx">{isLoggedIn ? '04' : '03'}</span>
-              <span className="label">Admission &amp; Whitelist</span>
-            </a>
-            <a
-              href="https://scruple.money"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mobile-nav-link"
-            >
               <span className="idx">{isLoggedIn ? '05' : '04'}</span>
-              <span className="label">scruple.money ↗</span>
+              <span className="label">Admission &amp; Whitelist</span>
             </a>
           </div>
           {pubkey && (

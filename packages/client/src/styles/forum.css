@@ -2257,3 +2257,85 @@ code.inline-code,
     width: min(340px, calc(100vw - 1.5rem));
   }
 }
+
+/* ============================================================
+   Member Leaderboards
+   ============================================================ */
+.lb-count-meta {
+  padding: 0.7rem 1rem;
+  color: var(--muted);
+}
+
+.lb-sort-th-btn {
+  appearance: none;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  white-space: nowrap;
+  transition: color 0.14s ease;
+}
+
+.lb-sort-th-btn:hover,
+.lb-sort-th-btn.active {
+  color: var(--gold-dark-bg);
+}
+
+.lb-rank,
+.ledger-table tbody td.lb-rank {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.lb-rank-top,
+.ledger-table tbody td.lb-rank-top {
+  color: var(--rust);
+}
+
+.lb-member-meta {
+  min-width: 0;
+}
+
+.lb-member-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.lb-row:hover .lb-member-name {
+  color: var(--rust-deep);
+}
+
+.lb-cell-active {
+  background: var(--rust-soft);
+}
+
+.lb-stat-primary {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.lb-cell-active .lb-stat-primary {
+  color: var(--rust-deep);
+}
+
+.lb-stat-sub {
+  margin-top: 0.14rem;
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.lb-mobile-head {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+}

@@ -176,6 +176,82 @@ describe('Logged-in-only navigation, notifications indicator, and profile DM but
     expect(html).toContain('SIGN IN');
   });
 
+  it('omits scruple.money and explorer links from Header (desktop & mobile) and includes LEADERBOARDS', () => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT =
+      true;
+
+    // Logged out SSR check
+    const loggedOutHtml = renderToStaticMarkup(
+      React.createElement(Header, {
+        currentPath: '/leaderboards',
+        onNavigate: () => {},
+        onOpenAuth: () => {},
+      }),
+    );
+    expect(loggedOutHtml).not.toContain('https://scruple.money');
+    expect(loggedOutHtml).not.toContain('https://explorer.scruple.money');
+    expect(loggedOutHtml).not.toContain('EXPLORER');
+    expect(loggedOutHtml).toContain('data-testid="nav-leaderboards-link"');
+    expect(loggedOutHtml).toContain('href="/leaderboards"');
+    expect(loggedOutHtml).toContain('LEADERBOARDS');
+    expect(loggedOutHtml).toContain('nav-link active');
+
+    // Logged in interactive desktop + mobile drawer check
+    authState.pubkey = ALICE_PK;
+    authState.npub = pubkeyToNpub(ALICE_PK);
+    authState.mode = 'nip07';
+    relayState.isWhitelistedConnected = true;
+
+    const onNavigate = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    try {
+      act(() => {
+        root.render(
+          React.createElement(Header, {
+            currentPath: '/leaderboard',
+            onNavigate,
+            onOpenAuth: () => {},
+          }),
+        );
+      });
+
+      const desktopLb = container.querySelector(
+        '[data-testid="nav-leaderboards-link"]',
+      ) as HTMLAnchorElement;
+      expect(desktopLb).not.toBeNull();
+      expect(desktopLb.className).toContain('active');
+      expect(container.innerHTML).not.toContain('https://scruple.money');
+      expect(container.innerHTML).not.toContain('https://explorer.scruple.money');
+
+      // Open mobile drawer and verify mobile links
+      const menuBtn = container.querySelector('.menu-toggle') as HTMLButtonElement;
+      act(() => {
+        menuBtn.click();
+      });
+
+      const mobileLb = container.querySelector(
+        '[data-testid="mobile-nav-leaderboards-link"]',
+      ) as HTMLAnchorElement;
+      expect(mobileLb).not.toBeNull();
+      expect(mobileLb.getAttribute('href')).toBe('/leaderboards');
+      expect(container.innerHTML).not.toContain('https://scruple.money');
+      expect(container.innerHTML).not.toContain('https://explorer.scruple.money');
+
+      act(() => {
+        mobileLb.click();
+      });
+      expect(onNavigate).toHaveBeenCalledWith('/leaderboards');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
+
   it('shows MESSAGES link and notifications bell WITHOUT unread dot when logged in and all read', () => {
     authState.pubkey = ALICE_PK;
     authState.npub = pubkeyToNpub(ALICE_PK);

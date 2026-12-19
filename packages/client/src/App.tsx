@@ -6,6 +6,7 @@ import { NewTopicModal } from './components/NewTopicModal';
 import { CategoryPage } from './pages/CategoryPage';
 import { ForumIndexPage } from './pages/ForumIndexPage';
 import { LatestTopicsPage } from './pages/LatestTopicsPage';
+import { LeaderboardPage } from './pages/LeaderboardPage';
 import { MessagesPage } from './pages/MessagesPage';
 import { PaywallPage } from './pages/PaywallPage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -20,6 +21,7 @@ import { RelayProvider } from './state/RelayContext';
 type RouteMatch =
   | { view: 'index' }
   | { view: 'latest' }
+  | { view: 'leaderboards' }
   | { view: 'access' }
   | { view: 'category'; slug: string }
   | { view: 'topic'; topicId: string }
@@ -38,6 +40,7 @@ function matchRoute(path: string): RouteMatch {
   const clean = path.replace(/\/+$/, '') || '/';
   if (clean === '/' || clean === '/forums') return { view: 'index' };
   if (clean === '/latest') return { view: 'latest' };
+  if (clean === '/leaderboards' || clean === '/leaderboard') return { view: 'leaderboards' };
   if (clean === '/access' || clean === '/pay') return { view: 'access' };
 
   const catMatch = clean.match(/^\/(?:c|forum)\/([^/]+)$/);
@@ -116,6 +119,13 @@ const AppShell: React.FC = () => {
             onNavigate={navigate}
             onOpenAuth={() => setAuthModalOpen(true)}
             onOpenNewTopic={() => setNewTopicCategory('general-discussion')}
+          />
+        )}
+
+        {route.view === 'leaderboards' && (
+          <LeaderboardPage
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
           />
         )}
 
