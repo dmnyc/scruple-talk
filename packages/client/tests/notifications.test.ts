@@ -387,7 +387,7 @@ describe('buildNotifications — combined replies + NIP-17 DMs & unread tracking
       actorPubkey: CAROL,
       read: false,
       title: 'Replied to your post in "Pool Payouts"',
-      href: `/t/${TOPIC_2}`,
+      href: `/t/${TOPIC_2}/${carolReplyToAlicePost.id}`,
       topicId: TOPIC_2,
       replyId: carolReplyToAlicePost.id,
     });
@@ -396,7 +396,7 @@ describe('buildNotifications — combined replies + NIP-17 DMs & unread tracking
       actorPubkey: BOB,
       read: false,
       title: 'Replied to "Scruple Consensus"',
-      href: `/t/${TOPIC_1}`,
+      href: `/t/${TOPIC_1}/${bobReplyOnAliceThread.id}`,
       topicId: TOPIC_1,
       replyId: bobReplyOnAliceThread.id,
     });

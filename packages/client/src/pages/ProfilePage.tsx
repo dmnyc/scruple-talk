@@ -13,6 +13,7 @@ import { AuthorName } from '../components/AuthorName';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
 import { copyToClipboard, formatExactTimestamp, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
+import { buildTopicPostPath } from '../lib/routes';
 import { useAuth } from '../state/AuthContext';
 import { useConfig } from '../state/ConfigContext';
 import { useForum } from '../state/ForumContext';
@@ -42,6 +43,7 @@ interface ReactionRow {
   title: string;
   excerpt: string;
   topicId: string | null;
+  targetPostId: string | null;
   targetAuthorPubkey: string | null;
 }
 
@@ -304,6 +306,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           title: targetTopic.title,
           excerpt: targetTopic.content.replace(/\s+/g, ' ').trim().slice(0, 140),
           topicId: targetTopic.id,
+          targetPostId: null,
           targetAuthorPubkey: targetTopic.pubkey,
         };
       }
@@ -316,6 +319,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
           title: parentTopic ? `Re: ${parentTopic.title}` : 'a reply',
           excerpt: targetReply.content.replace(/\s+/g, ' ').trim().slice(0, 140),
           topicId: targetReply.topicId,
+          targetPostId: targetReply.id,
           targetAuthorPubkey: targetReply.pubkey,
         };
       }
@@ -326,6 +330,7 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
         title: 'a deleted or unavailable post',
         excerpt: '',
         topicId: r.topicId,
+        targetPostId: r.topicId && r.targetId !== r.topicId ? r.targetId : null,
         targetAuthorPubkey: null,
       };
     });
@@ -466,38 +471,44 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             <div className="panel profile-empty">No topics or replies filed on this ledger yet.</div>
           ) : (
             <div className="profile-list">
-              {postRows.map((row) => (
-                <a
-                  key={row.id}
-                  href={`/t/${row.topicId}`}
-                  className="profile-item"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate(`/t/${row.topicId}`);
-                  }}
-                >
-                  <div className="profile-item-head">
-                    <span
-                      className={`badge ${row.kind === 'topic' ? 'badge-rust' : 'badge-neutral'}`}
-                    >
-                      {row.kind === 'topic' ? 'TOPIC' : 'REPLY'}
-                    </span>
-                    {row.categorySlug && (
-                      <span className="badge badge-neutral">
-                        {(catNameBySlug.get(row.categorySlug) ?? row.categorySlug).toUpperCase()}
+              {postRows.map((row) => {
+                const rowHref = buildTopicPostPath(
+                  row.topicId,
+                  row.kind === 'reply' ? row.id : undefined,
+                );
+                return (
+                  <a
+                    key={row.id}
+                    href={rowHref}
+                    className="profile-item"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onNavigate(rowHref);
+                    }}
+                  >
+                    <div className="profile-item-head">
+                      <span
+                        className={`badge ${row.kind === 'topic' ? 'badge-rust' : 'badge-neutral'}`}
+                      >
+                        {row.kind === 'topic' ? 'TOPIC' : 'REPLY'}
                       </span>
-                    )}
-                    <time
-                      className="profile-item-time"
-                      title={formatExactTimestamp(row.createdAt)}
-                    >
-                      {formatRelativeTime(row.createdAt)}
-                    </time>
-                  </div>
-                  <div className="profile-item-title">{row.title}</div>
-                  {row.excerpt && <div className="profile-item-excerpt">{row.excerpt}</div>}
-                </a>
-              ))}
+                      {row.categorySlug && (
+                        <span className="badge badge-neutral">
+                          {(catNameBySlug.get(row.categorySlug) ?? row.categorySlug).toUpperCase()}
+                        </span>
+                      )}
+                      <time
+                        className="profile-item-time"
+                        title={formatExactTimestamp(row.createdAt)}
+                      >
+                        {formatRelativeTime(row.createdAt)}
+                      </time>
+                    </div>
+                    <div className="profile-item-title">{row.title}</div>
+                    {row.excerpt && <div className="profile-item-excerpt">{row.excerpt}</div>}
+                  </a>
+                );
+              })}
             </div>
           )}
 
@@ -518,41 +529,46 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
             </div>
           ) : (
             <div className="profile-list">
-              {reactionRows.map((row) => (
-                <a
-                  key={row.id}
-                  href={row.topicId ? `/t/${row.topicId}` : '#'}
-                  className="profile-item"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    if (row.topicId) onNavigate(`/t/${row.topicId}`);
-                  }}
-                >
-                  <div className="profile-item-head">
-                    <span className="profile-reaction-emoji" aria-hidden="true">
-                      {row.emoji}
-                    </span>
-                    {row.targetAuthorPubkey && (
-                      <span className="profile-item-who">
-                        on a post by{' '}
-                        <AuthorName
-                          pubkey={row.targetAuthorPubkey}
-                          showCount={false}
-                          onNavigate={onNavigate}
-                        />
+              {reactionRows.map((row) => {
+                const rowHref = row.topicId
+                  ? buildTopicPostPath(row.topicId, row.targetPostId)
+                  : null;
+                return (
+                  <a
+                    key={row.id}
+                    href={rowHref ?? '#'}
+                    className="profile-item"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      if (rowHref) onNavigate(rowHref);
+                    }}
+                  >
+                    <div className="profile-item-head">
+                      <span className="profile-reaction-emoji" aria-hidden="true">
+                        {row.emoji}
                       </span>
-                    )}
-                    <time
-                      className="profile-item-time"
-                      title={formatExactTimestamp(row.createdAt)}
-                    >
-                      {formatRelativeTime(row.createdAt)}
-                    </time>
-                  </div>
-                  <div className="profile-item-title">{row.title}</div>
-                  {row.excerpt && <div className="profile-item-excerpt">{row.excerpt}</div>}
-                </a>
-              ))}
+                      {row.targetAuthorPubkey && (
+                        <span className="profile-item-who">
+                          on a post by{' '}
+                          <AuthorName
+                            pubkey={row.targetAuthorPubkey}
+                            showCount={false}
+                            onNavigate={onNavigate}
+                          />
+                        </span>
+                      )}
+                      <time
+                        className="profile-item-time"
+                        title={formatExactTimestamp(row.createdAt)}
+                      >
+                        {formatRelativeTime(row.createdAt)}
+                      </time>
+                    </div>
+                    <div className="profile-item-title">{row.title}</div>
+                    {row.excerpt && <div className="profile-item-excerpt">{row.excerpt}</div>}
+                  </a>
+                );
+              })}
             </div>
           )}
         </>
