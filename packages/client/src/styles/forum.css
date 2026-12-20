@@ -1748,6 +1748,10 @@ code.inline-code,
   box-shadow: var(--shadow-dark);
 }
 
+.modal-dialog-auth {
+  max-width: 600px;
+}
+
 .modal-dialog-wide {
   max-width: 740px;
 }
@@ -1787,6 +1791,251 @@ code.inline-code,
 
 .modal-body {
   padding: 1.25rem;
+}
+
+/* Auth Modal & First-Time NIP-07 Signer Onboarding */
+.seg-tab-with-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.auth-tab-badge {
+  display: inline-block;
+  padding: 0.12rem 0.36rem;
+  font-family: var(--mono);
+  font-size: 0.54rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  background: var(--rust-badge);
+  color: var(--rust-deep);
+  border: 1px solid var(--rust-line);
+  line-height: 1.25;
+}
+
+.auth-lede {
+  color: var(--ink-2);
+  font-size: 0.94rem;
+  line-height: 1.52;
+  margin-bottom: 0.95rem;
+}
+
+.auth-lede strong {
+  color: var(--ink);
+}
+
+.auth-inline-link {
+  color: var(--rust-deep);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.auth-inline-link:hover {
+  color: var(--rust);
+}
+
+.auth-footnote {
+  margin-top: 0.85rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--muted);
+  text-align: center;
+}
+
+.auth-recheck-hint {
+  margin: -0.4rem 0 0.85rem;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.auth-nudge-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.65rem 0.85rem;
+  margin-bottom: 0.95rem;
+  border: 1px solid var(--rust-line);
+  border-left: 3px solid var(--rust);
+  background: var(--rust-soft);
+  font-size: 0.84rem;
+  line-height: 1.42;
+  color: var(--ink-2);
+}
+
+.auth-nudge-bar strong {
+  color: var(--ink);
+}
+
+.auth-modal-footer {
+  margin-top: 1.2rem;
+  padding-top: 0.95rem;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.signer-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  margin-bottom: 0.95rem;
+}
+
+.signer-spotlight {
+  border: 1px solid var(--rust-line);
+  border-left: 3px solid var(--rust);
+  background: var(--rust-soft);
+  padding: 0.95rem 1rem;
+}
+
+.signer-guide-compact .signer-spotlight {
+  padding: 0.8rem 0.9rem;
+}
+
+.signer-spotlight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.45rem;
+}
+
+.signer-spotlight-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.signer-spotlight-name {
+  font-family: var(--display);
+  font-size: 1.35rem;
+  font-weight: 400;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.signer-site-link {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--rust-deep);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.signer-site-link:hover {
+  color: var(--rust);
+}
+
+.signer-spotlight-desc {
+  font-size: 0.87rem;
+  line-height: 1.48;
+  color: var(--ink-2);
+  margin-bottom: 0.75rem;
+}
+
+.signer-dl-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.signer-list {
+  border: 1px solid var(--line-strong);
+  background: var(--paper-hi);
+}
+
+.signer-list-head {
+  padding: 0.45rem 0.85rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-tint);
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.signer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.85rem;
+  border-bottom: 1px dashed var(--line);
+}
+
+.signer-row:last-child {
+  border-bottom: none;
+}
+
+.signer-row-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.signer-row-name {
+  font-family: var(--mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: 0.03em;
+}
+
+.signer-row-desc {
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.3;
+}
+
+.signer-row-links {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.signer-status-bar {
+  padding: 0.7rem 0.9rem;
+  margin-bottom: 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.signer-status-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 540px) {
+  .signer-row {
+    align-items: flex-start;
+  }
+
+  .auth-tab-badge {
+    display: none;
+  }
 }
 
 .lightbox-img {
