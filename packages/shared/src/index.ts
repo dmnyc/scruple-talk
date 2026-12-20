@@ -6,3 +6,4 @@ export * from './ecash.js';
 export * from './payment.js';
 export * from './api.js';
 export * from './analytics.js';
+export * from './trade.js';

@@ -9,7 +9,11 @@ export const NOSTR_KINDS = {
   PRIVATE_DM: 14,
   GIFT_WRAP: 1059,
   FORUM_REPLY: 1111,
+  TRADE_STEP: 1410,
   AUTH: 22242,
+  TRADE_ORDER: 38383,
+  TRADE_RECEIPT: 38384,
+  TRADE_REVIEW: 38385,
 } as const;
 
 export const PROTECTED_TAG: readonly [string] = ['-'] as const;

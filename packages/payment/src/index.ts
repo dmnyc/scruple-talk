@@ -28,6 +28,9 @@ export {
   type EcashPaymentRecord,
   type RecordEcashPaymentInput,
   type RecordEcashPaymentResult,
+  type TradeAttestationRecord,
+  type UpsertTradeAttestationInput,
+  type RecordTradeAttestationResult,
 } from './store.js';
 
 export {

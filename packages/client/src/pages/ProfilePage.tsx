@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  formatXslFromGrains,
   NOSTR_KINDS,
   normalizePubkey,
   pubkeyToNpub,
+  SCRUPLE_SYMBOL,
   truncateNpub,
   type ParsedReaction,
   type ParsedReply,
@@ -11,13 +13,21 @@ import {
 import { Avatar } from '../components/Avatar';
 import { AuthorName } from '../components/AuthorName';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
-import { copyToClipboard, formatExactTimestamp, formatRelativeTime } from '../lib/format';
+import { ChainIcon, TraderBadge, TraderStatsStrip } from '../components/TraderBadge';
+import { formatRailLabel } from '../components/TradeOrderModal';
+import {
+  copyToClipboard,
+  formatCount,
+  formatExactTimestamp,
+  formatRelativeTime,
+} from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { buildTopicPostPath } from '../lib/routes';
 import { useAuth } from '../state/AuthContext';
 import { useConfig } from '../state/ConfigContext';
 import { useForum } from '../state/ForumContext';
 import { useRelay } from '../state/RelayContext';
+import { useOptionalTrade } from '../state/TradeContext';
 import { useProfile } from '../state/useProfile';
 
 interface ProfilePageProps {
@@ -122,6 +132,19 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
   const { config } = useConfig();
   const { isWhitelistedConnected, subscribe } = useRelay();
   const { topics, topicsById, repliesById, reactionsByAuthorPubkey, ingestEvent } = useForum();
+  const trade = useOptionalTrade();
+
+  const traderStats = useMemo(
+    () => (pubkey && trade ? trade.getTraderStats(pubkey) : null),
+    [pubkey, trade],
+  );
+  const openUserOrders = useMemo(
+    () =>
+      pubkey && trade
+        ? trade.getOrdersByPubkey(pubkey).filter((o) => o.status === 'open')
+        : [],
+    [pubkey, trade],
+  );
 
   const [profileLoading, setProfileLoading] = useState(true);
 
@@ -419,6 +442,12 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 {copiedNpub ? '[COPIED ✓]' : '[COPY NPUB]'}
               </button>
             </div>
+            {traderStats &&
+              (traderStats.verifiedTradesCount > 0 || traderStats.openDisputesCount > 0) && (
+                <div style={{ marginTop: '0.5rem' }}>
+                  <TraderBadge pubkey={pubkey} stats={traderStats} />
+                </div>
+              )}
             {profile?.about && <p className="profile-about">{profile.about}</p>}
           </div>
         </div>
@@ -570,6 +599,165 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
                 );
               })}
             </div>
+          )}
+
+          {/* Trading & Reviews Section (Privacy-safe: counts & reviews ONLY — NO volume!) */}
+          {traderStats && (
+            <section data-testid="profile-trading-section">
+              <div className="sec-head" style={{ marginTop: '2rem' }}>
+                <div className="sec-head-left">
+                  <span className="sec-index">
+                    03 / TRADING &amp; REVIEWS ({traderStats.reviewsReceived.length})
+                  </span>
+                  <h2 className="sec-title">
+                    P2P <em>reputation</em>
+                  </h2>
+                </div>
+                <a
+                  href="/trade"
+                  className="btn btn-xs btn-subtle"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate('/trade');
+                  }}
+                >
+                  OPEN ORDERBOOK →
+                </a>
+              </div>
+
+              <TraderStatsStrip stats={traderStats} />
+
+              {openUserOrders.length > 0 && (
+                <div style={{ marginBottom: '1.25rem' }}>
+                  <div className="mono-label muted" style={{ marginBottom: '0.55rem' }}>
+                    ACTIVE OPEN ORDERS ({openUserOrders.length})
+                  </div>
+                  <div className="profile-list">
+                    {openUserOrders.map((order) => (
+                      <a
+                        key={`${order.pubkey}:${order.orderId}`}
+                        href={`/trade/${encodeURIComponent(order.orderId)}`}
+                        className="profile-item"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onNavigate(`/trade/${encodeURIComponent(order.orderId)}`);
+                        }}
+                      >
+                        <div className="profile-item-head">
+                          <span
+                            className={`trade-side-badge ${
+                              order.side === 'buy' ? 'trade-side-buy' : 'trade-side-sell'
+                            }`}
+                          >
+                            {order.side === 'buy'
+                              ? `BUY ${SCRUPLE_SYMBOL}`
+                              : `SELL ${SCRUPLE_SYMBOL}`}
+                          </span>
+                          <span className="mono tabular" style={{ fontWeight: 700 }}>
+                            {formatCount(order.satsPerXsl)} sats/
+                            <span className="glyph">{SCRUPLE_SYMBOL}</span>
+                          </span>
+                          <span className="mono tabular muted">
+                            {formatXslFromGrains(order.minGrains)}–
+                            {formatXslFromGrains(order.maxGrains)}{' '}
+                            <span className="glyph">{SCRUPLE_SYMBOL}</span>
+                          </span>
+                          <time className="profile-item-time">
+                            {formatRelativeTime(order.createdAt)}
+                          </time>
+                        </div>
+                        <div className="trade-rail-list">
+                          {order.btcRails.map((r) => (
+                            <span key={r} className="trade-rail-chip btc">
+                              {formatRailLabel(r)}
+                            </span>
+                          ))}
+                          {order.xslRails.map((r) => (
+                            <span key={r} className="trade-rail-chip xsl">
+                              {formatRailLabel(r)}
+                            </span>
+                          ))}
+                        </div>
+                        {order.notes && <div className="profile-item-excerpt">{order.notes}</div>}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="mono-label muted" style={{ marginBottom: '0.55rem' }}>
+                SIGNED REVIEWS RECEIVED ({traderStats.reviewsReceived.length})
+              </div>
+              {traderStats.reviewsReceived.length === 0 ? (
+                <div className="panel profile-empty">
+                  No signed P2P trade reviews recorded for {displayName} yet.
+                </div>
+              ) : (
+                <div className="profile-list">
+                  {traderStats.reviewsReceived.map((entry) => {
+                    const { review, verifiedTrade, chainVerified } = entry;
+                    return (
+                      <div key={review.id} className="profile-review-item">
+                        <div className="profile-item-head">
+                          {review.kindType === 'dispute' ? (
+                            <span className="badge badge-rust">DISPUTE</span>
+                          ) : (
+                            <span
+                              className={`badge ${
+                                review.rating === 'positive'
+                                  ? 'badge-olive'
+                                  : review.rating === 'neutral'
+                                    ? 'badge-gold'
+                                    : 'badge-rust'
+                              }`}
+                            >
+                              {review.rating.toUpperCase()}
+                            </span>
+                          )}
+                          {chainVerified ? (
+                            <span className="badge badge-olive">
+                              <ChainIcon size={11} /> CHAIN-VERIFIED
+                            </span>
+                          ) : verifiedTrade ? (
+                            <span className="badge badge-olive">✓ VERIFIED TRADE</span>
+                          ) : (
+                            <span className="badge badge-neutral">UNVERIFIED</span>
+                          )}
+                          <span className="profile-item-who">
+                            by{' '}
+                            <AuthorName
+                              pubkey={review.pubkey}
+                              showCount={false}
+                              onNavigate={onNavigate}
+                            />
+                          </span>
+                          <time
+                            className="profile-item-time"
+                            title={formatExactTimestamp(review.createdAt)}
+                          >
+                            {formatRelativeTime(review.createdAt)}
+                          </time>
+                        </div>
+
+                        {review.tags.length > 0 && (
+                          <div className="trade-rail-list" style={{ marginTop: '0.35rem' }}>
+                            {review.tags.map((tag) => (
+                              <span key={tag} className="trade-rail-chip">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {review.content && (
+                          <div className="profile-review-text">{review.content}</div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           )}
         </>
       )}

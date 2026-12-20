@@ -111,6 +111,24 @@ export interface RecordEcashPaymentResult {
   newlyWhitelisted: boolean;
 }
 
+export interface TradeAttestationRecord {
+  tradeId: string;
+  txidHash: string;
+  confirmations: number;
+  verifiedAt: number;
+}
+
+export interface UpsertTradeAttestationInput {
+  tradeId: string;
+  txidHash: string;
+  confirmations: number;
+  verifiedAt?: number;
+}
+
+export type RecordTradeAttestationResult =
+  | { ok: true; record: TradeAttestationRecord; created: boolean }
+  | { ok: false; conflict: 'txid_already_used' | 'trade_already_attested_with_different_txid' };
+
 interface InvoiceRow {
   id: string;
   pubkey: string;
@@ -164,6 +182,13 @@ interface EcashPaymentRow {
   tree_id: number | null;
   leaf_index: number | null;
   received_at: number;
+}
+
+interface TradeAttestationRow {
+  trade_id: string;
+  txid_hash: string;
+  confirmations: number;
+  verified_at: number;
 }
 
 function nowUnixSeconds(): number {
@@ -232,6 +257,15 @@ function mapEcashPaymentRow(row: EcashPaymentRow): EcashPaymentRecord {
     leafIndex:
       row.leaf_index === null || row.leaf_index === undefined ? null : Number(row.leaf_index),
     receivedAt: Number(row.received_at),
+  };
+}
+
+function mapTradeAttestationRow(row: TradeAttestationRow): TradeAttestationRecord {
+  return {
+    tradeId: row.trade_id,
+    txidHash: row.txid_hash,
+    confirmations: Number(row.confirmations),
+    verifiedAt: Number(row.verified_at),
   };
 }
 
@@ -807,5 +841,122 @@ export class PaymentStore implements WhitelistStore {
       | { cnt: number }
       | undefined;
     return Number(row?.cnt ?? 0);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Privacy-Safe Trade Attestations CRUD (SHA-256 txid_hash only; zero amounts/txids)
+  // ---------------------------------------------------------------------------
+
+  upsertTradeAttestation(input: UpsertTradeAttestationInput): RecordTradeAttestationResult {
+    const tradeId = input.tradeId.trim();
+    const txidHash = input.txidHash.trim().toLowerCase();
+    const confirmations = Math.max(0, Math.trunc(input.confirmations));
+    const verifiedAt = input.verifiedAt ?? nowUnixSeconds();
+
+    return this.withTransaction(() => {
+      const existingByTrade = this.db
+        .prepare(
+          `SELECT trade_id, txid_hash, confirmations, verified_at
+           FROM trade_attestations
+           WHERE trade_id = ?
+           LIMIT 1`,
+        )
+        .get(tradeId) as TradeAttestationRow | undefined;
+
+      if (existingByTrade) {
+        if (existingByTrade.txid_hash !== txidHash) {
+          return { ok: false, conflict: 'trade_already_attested_with_different_txid' };
+        }
+        const nextConfirmations = Math.max(Number(existingByTrade.confirmations), confirmations);
+        if (nextConfirmations > Number(existingByTrade.confirmations)) {
+          this.db
+            .prepare('UPDATE trade_attestations SET confirmations = ? WHERE trade_id = ?')
+            .run(nextConfirmations, tradeId);
+        }
+        return {
+          ok: true,
+          created: false,
+          record: {
+            tradeId: existingByTrade.trade_id,
+            txidHash: existingByTrade.txid_hash,
+            confirmations: nextConfirmations,
+            verifiedAt: Number(existingByTrade.verified_at),
+          },
+        };
+      }
+
+      const existingByHash = this.db
+        .prepare(
+          `SELECT trade_id, txid_hash, confirmations, verified_at
+           FROM trade_attestations
+           WHERE txid_hash = ?
+           LIMIT 1`,
+        )
+        .get(txidHash) as TradeAttestationRow | undefined;
+
+      if (existingByHash) {
+        return { ok: false, conflict: 'txid_already_used' };
+      }
+
+      this.db
+        .prepare(
+          `INSERT INTO trade_attestations (
+            trade_id,
+            txid_hash,
+            confirmations,
+            verified_at
+          ) VALUES (?, ?, ?, ?)`,
+        )
+        .run(tradeId, txidHash, confirmations, verifiedAt);
+
+      return {
+        ok: true,
+        created: true,
+        record: {
+          tradeId,
+          txidHash,
+          confirmations,
+          verifiedAt,
+        },
+      };
+    });
+  }
+
+  getTradeAttestation(tradeId: string): TradeAttestationRecord | null {
+    const trimmed = tradeId.trim();
+    if (!trimmed) return null;
+    const row = this.db
+      .prepare(
+        `SELECT trade_id, txid_hash, confirmations, verified_at
+         FROM trade_attestations
+         WHERE trade_id = ?
+         LIMIT 1`,
+      )
+      .get(trimmed) as TradeAttestationRow | undefined;
+    return row ? mapTradeAttestationRow(row) : null;
+  }
+
+  getTradeAttestations(tradeIds: string[]): Map<string, TradeAttestationRecord> {
+    const results = new Map<string, TradeAttestationRecord>();
+    const unique = Array.from(new Set(tradeIds.map((id) => id.trim()).filter(Boolean)));
+    if (unique.length === 0) return results;
+
+    const BATCH_SIZE = 250;
+    for (let i = 0; i < unique.length; i += BATCH_SIZE) {
+      const batch = unique.slice(i, i + BATCH_SIZE);
+      const placeholders = batch.map(() => '?').join(', ');
+      const rows = this.db
+        .prepare(
+          `SELECT trade_id, txid_hash, confirmations, verified_at
+           FROM trade_attestations
+           WHERE trade_id IN (${placeholders})`,
+        )
+        .all(...batch) as unknown as TradeAttestationRow[];
+      for (const row of rows) {
+        const mapped = mapTradeAttestationRow(row);
+        results.set(mapped.tradeId, mapped);
+      }
+    }
+    return results;
   }
 }

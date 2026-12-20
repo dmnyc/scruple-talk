@@ -1,5 +1,7 @@
 import {
+  isHex64,
   normalizeNetwork,
+  parseScrupleAddress,
   type AddressAllocator,
   type AllocatedDepositAddress,
   type ChainHealthStatus,
@@ -7,6 +9,8 @@ import {
   type DetectedTxOutput,
   type PaymentBackend,
   type ScrupleNetwork,
+  type VerifiedTransactionResult,
+  type VerifiedTxOutput,
 } from '@scruple-talk/shared';
 import { aggregateDepositOutputs, createEmptyDepositResult } from './aggregate.js';
 
@@ -54,10 +58,69 @@ interface ExplorerAddressResponse {
   history?: ExplorerHistoryEntry[];
 }
 
+interface ExplorerTxOutput {
+  addr_hash?: string;
+  addrHash?: string;
+  address?: string;
+  bech32m?: string;
+  legacy?: string;
+  amount?: number | string;
+  amount_grains?: number | string;
+  value?: number | string;
+}
+
 interface ExplorerTxResponse {
   txid?: string;
+  status?: string;
   confirmations?: number;
+  in_mempool?: boolean;
+  block_height?: number | null;
   double_spend_detected?: boolean;
+  outputs?: ExplorerTxOutput[];
+  vout?: ExplorerTxOutput[];
+  wallet_outputs?: ExplorerTxOutput[];
+}
+
+class ExplorerHttpError extends Error {
+  readonly statusCode: number;
+
+  constructor(statusCode: number, message: string) {
+    super(message);
+    this.name = 'ExplorerHttpError';
+    this.statusCode = statusCode;
+  }
+}
+
+function parseExplorerTxOutputs(rawOutputs: ExplorerTxOutput[] | undefined): VerifiedTxOutput[] {
+  if (!Array.isArray(rawOutputs)) return [];
+  const outputs: VerifiedTxOutput[] = [];
+  for (const out of rawOutputs) {
+    if (!out || typeof out !== 'object') continue;
+    let addrHash: string | null = null;
+    const rawHash = out.addr_hash ?? out.addrHash;
+    if (typeof rawHash === 'string' && isHex64(rawHash.trim())) {
+      addrHash = rawHash.trim().toLowerCase();
+    } else {
+      const rawAddr = out.address ?? out.bech32m ?? out.legacy;
+      if (typeof rawAddr === 'string') {
+        const parsed = parseScrupleAddress(rawAddr);
+        if (parsed.ok) addrHash = parsed.addrHash;
+      }
+    }
+    if (!addrHash) continue;
+
+    const rawAmount = out.amount ?? out.amount_grains ?? out.value;
+    if (rawAmount === undefined || rawAmount === null) continue;
+    try {
+      const amountGrains = BigInt(rawAmount);
+      if (amountGrains > 0n) {
+        outputs.push({ addrHash, amountGrains });
+      }
+    } catch {
+      // Skip malformed amounts
+    }
+  }
+  return outputs;
 }
 
 function defaultExplorerUrl(network: ScrupleNetwork): string {
@@ -97,7 +160,8 @@ export class ScrupleExplorerPaymentBackend implements PaymentBackend {
       });
       if (!res.ok) {
         const text = await res.text().catch(() => '');
-        throw new Error(
+        throw new ExplorerHttpError(
+          res.status,
           `Scruple Explorer GET ${path} failed with HTTP ${res.status}: ${text.slice(0, 200)}`,
         );
       }
@@ -227,6 +291,58 @@ export class ScrupleExplorerPaymentBackend implements PaymentBackend {
 
     await Promise.all(workers);
     return results;
+  }
+
+  async verifyTransaction(txid: string): Promise<VerifiedTransactionResult> {
+    const normalizedTxid = txid.trim().toLowerCase();
+    const notFound: VerifiedTransactionResult = {
+      found: false,
+      txid: normalizedTxid,
+      confirmations: 0,
+      inMempool: false,
+      doubleSpendDetected: false,
+      blockHeight: null,
+      outputs: [],
+    };
+
+    if (!isHex64(normalizedTxid)) {
+      return notFound;
+    }
+
+    let tx: ExplorerTxResponse | null;
+    try {
+      tx = await this.getJson<ExplorerTxResponse>(
+        `/api/tx/${encodeURIComponent(normalizedTxid)}`,
+      );
+    } catch (err) {
+      if (err instanceof ExplorerHttpError && err.statusCode === 404) {
+        return notFound;
+      }
+      throw err;
+    }
+
+    if (!tx || typeof tx !== 'object') {
+      return notFound;
+    }
+
+    const confirmations = Math.max(0, Number(tx.confirmations ?? 0));
+    const inMempool =
+      confirmations === 0 &&
+      (tx.status === 'mempool' || tx.in_mempool === true || tx.status !== 'confirmed');
+    const blockHeight =
+      tx.block_height === null || tx.block_height === undefined ? null : Number(tx.block_height);
+    const doubleSpendDetected = inMempool && Boolean(tx.double_spend_detected);
+    const outputs = parseExplorerTxOutputs(tx.outputs ?? tx.vout ?? tx.wallet_outputs);
+
+    return {
+      found: true,
+      txid: normalizedTxid,
+      confirmations,
+      inMempool,
+      doubleSpendDetected,
+      blockHeight,
+      outputs,
+    };
   }
 
   async getHealth(): Promise<ChainHealthStatus> {

@@ -16,12 +16,14 @@ import {
 } from '@scruple-talk/shared';
 import type { DirectMessage } from '../lib/nip17';
 import { buildTopicPostPath } from '../lib/routes';
+import type { ActiveTrade } from '../lib/trade-crypto';
 import { useAuth } from './AuthContext';
 import { useForum } from './ForumContext';
 import { useMessages } from './MessagesContext';
 import { useRelay } from './RelayContext';
+import { useOptionalTrade } from './TradeContext';
 
-export type NotificationKind = 'reply' | 'dm';
+export type NotificationKind = 'reply' | 'dm' | 'trade';
 
 export interface NotificationItem {
   id: string;
@@ -35,6 +37,7 @@ export interface NotificationItem {
   topicId?: string;
   replyId?: string;
   peerPubkey?: string;
+  tradeId?: string;
 }
 
 export interface NotificationsContextValue {
@@ -241,12 +244,14 @@ export interface BuildNotificationsInput {
   deletedEventIds?: ReadonlySet<string>;
   messagesByPeer: ReadonlyMap<string, readonly DirectMessage[]>;
   unreadDmIds: ReadonlySet<string>;
+  actionNeededTrades?: readonly ActiveTrade[];
   readState: NotificationReadState;
 }
 
 /**
- * Pure builder combining thread-reply notifications and incoming NIP-17 DM notifications
- * into a single newest-first `NotificationItem[]` list with exact 1:1 DM unread parity.
+ * Pure builder combining thread-reply notifications, incoming NIP-17 DM notifications,
+ * and pending P2P trade action notifications into a single newest-first `NotificationItem[]`
+ * list with exact 1:1 DM unread parity.
  */
 export function buildNotifications({
   myPubkey,
@@ -256,6 +261,7 @@ export function buildNotifications({
   deletedEventIds,
   messagesByPeer,
   unreadDmIds,
+  actionNeededTrades,
   readState,
 }: BuildNotificationsInput): NotificationItem[] {
   if (!myPubkey) return [];
@@ -353,6 +359,29 @@ export function buildNotifications({
     }
   }
 
+  // 3. Pending P2P trade actions (privacy-safe: omits trade amounts)
+  if (actionNeededTrades) {
+    for (const trade of actionNeededTrades) {
+      if (!trade.needsMyAction) continue;
+      const id = `trade:${trade.tradeId}:${trade.status}`;
+      if (seenIds.has(id)) continue;
+      seenIds.add(id);
+
+      const read = readIdSet.has(id);
+      items.push({
+        id,
+        kind: 'trade',
+        actorPubkey: trade.counterpartyPubkey,
+        createdAt: trade.updatedAt,
+        read,
+        title: trade.actionReason ? `Trade: ${trade.actionReason}` : 'Trade action required',
+        preview: `${trade.role === 'maker' ? 'Maker' : 'Taker'} · ${trade.status.replace(/_/g, ' ')}`,
+        href: `/trade?tab=my-trades&trade=${encodeURIComponent(trade.tradeId)}`,
+        tradeId: trade.tradeId,
+      });
+    }
+  }
+
   items.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
   return items;
 }
@@ -364,6 +393,8 @@ export function NotificationsProvider({ children }: { children: ReactNode }): Re
   const { isWhitelistedConnected, subscribe } = useRelay();
   const { topicsById, repliesById, deletedEventIds, indexLoading, ingestEvent } = useForum();
   const { messagesByPeer, unreadDmIds, markConversationRead } = useMessages();
+  const trade = useOptionalTrade();
+  const actionNeededTrades = trade?.actionNeededTrades;
 
   const [readState, setReadState] = useState<NotificationReadState>(() =>
     loadNotificationReadState(pubkey),
@@ -514,6 +545,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }): Re
         deletedEventIds,
         messagesByPeer,
         unreadDmIds,
+        actionNeededTrades,
         readState,
       }),
     [
@@ -523,6 +555,7 @@ export function NotificationsProvider({ children }: { children: ReactNode }): Re
       deletedEventIds,
       messagesByPeer,
       unreadDmIds,
+      actionNeededTrades,
       readState,
     ],
   );

@@ -10,6 +10,8 @@ import {
   type DetectedTxOutput,
   type PaymentBackend,
   type ScrupleNetwork,
+  type VerifiedTransactionResult,
+  type VerifiedTxOutput,
 } from '@scruple-talk/shared';
 import { MockAddressAllocator } from '../allocators/mock.js';
 import { aggregateDepositOutputs, createEmptyDepositResult } from './aggregate.js';
@@ -141,6 +143,63 @@ export class MockPaymentBackend implements PaymentBackend {
       }
     }
     return results;
+  }
+
+  async verifyTransaction(txid: string): Promise<VerifiedTransactionResult> {
+    const normalizedTxid = txid.trim().toLowerCase();
+    const notFound: VerifiedTransactionResult = {
+      found: false,
+      txid: normalizedTxid,
+      confirmations: 0,
+      inMempool: false,
+      doubleSpendDetected: false,
+      blockHeight: null,
+      outputs: [],
+    };
+
+    if (!isHex64(normalizedTxid)) {
+      return notFound;
+    }
+
+    const outputs: VerifiedTxOutput[] = [];
+    let confirmations = 0;
+    let inMempool = false;
+    let doubleSpendDetected = false;
+    let blockHeight: number | null = null;
+
+    for (const [addrHash, bucket] of this.ledger.entries()) {
+      for (const out of bucket) {
+        if (out.txid !== normalizedTxid) continue;
+        outputs.push({ addrHash, amountGrains: out.amountGrains });
+        if (out.confirmations > confirmations) {
+          confirmations = out.confirmations;
+        }
+        if (out.inMempool) {
+          inMempool = true;
+        }
+        if (out.doubleSpendDetected) {
+          doubleSpendDetected = true;
+        }
+        if (out.blockHeight !== null) {
+          blockHeight = out.blockHeight;
+        }
+      }
+    }
+
+    if (outputs.length === 0) {
+      return notFound;
+    }
+
+    const effectiveInMempool = confirmations === 0 && inMempool;
+    return {
+      found: true,
+      txid: normalizedTxid,
+      confirmations,
+      inMempool: effectiveInMempool,
+      doubleSpendDetected: effectiveInMempool && doubleSpendDetected,
+      blockHeight,
+      outputs,
+    };
   }
 
   async getHealth(): Promise<ChainHealthStatus> {

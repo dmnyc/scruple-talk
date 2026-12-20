@@ -7,6 +7,7 @@ import { useMessages } from '../state/MessagesContext';
 import { usePreferences } from '../state/PreferencesContext';
 import { useRelay } from '../state/RelayContext';
 import { THEME_INFO, useTheme } from '../state/ThemeContext';
+import { useOptionalTrade } from '../state/TradeContext';
 import { useProfile } from '../state/useProfile';
 import { Avatar } from './Avatar';
 import { ScrupleMedallion } from './BrandMark';
@@ -29,6 +30,8 @@ export const Header: React.FC<HeaderProps> = ({
   const { pubkey, npub, mode, disconnect } = useAuth();
   const { connectionState, isWhitelistedConnected, isRestricted, reconnect } = useRelay();
   const { totalUnreadDms } = useMessages();
+  const trade = useOptionalTrade();
+  const tradeActionCount = trade?.actionNeededCount ?? 0;
   const { nextTheme, cycleTheme } = useTheme();
   const { fontSizeOption } = usePreferences();
   const profile = useProfile(pubkey);
@@ -81,6 +84,8 @@ export const Header: React.FC<HeaderProps> = ({
   const displayName = pubkey ? getDisplayName(pubkey, profile) : '';
   const isForumsActive =
     currentPath === '/' || currentPath.startsWith('/c/') || currentPath.startsWith('/t/');
+  const isTradeActive =
+    currentPath === '/trade' || currentPath.startsWith('/trade/');
   const isLeaderboardsActive =
     currentPath === '/leaderboards' || currentPath === '/leaderboard';
   const isMessagesActive =
@@ -115,6 +120,23 @@ export const Header: React.FC<HeaderProps> = ({
             onClick={(e) => navClick(e, '/latest')}
           >
             LATEST
+          </a>
+          <a
+            href="/trade"
+            className={`nav-link nav-link-trade ${isTradeActive ? 'active' : ''}`}
+            data-testid="nav-trade-link"
+            onClick={(e) => navClick(e, '/trade')}
+          >
+            TRADE
+            {isLoggedIn && tradeActionCount > 0 && (
+              <span
+                className="nav-unread-count"
+                data-testid="nav-trade-action-count"
+                aria-label={`${tradeActionCount} pending trade actions`}
+              >
+                {tradeActionCount}
+              </span>
+            )}
           </a>
           <a
             href="/leaderboards"
@@ -424,12 +446,28 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="label">Latest Topics</span>
             </a>
             <a
+              href="/trade"
+              className="mobile-nav-link"
+              data-testid="mobile-nav-trade-link"
+              onClick={(e) => navClick(e, '/trade')}
+            >
+              <span className="idx">03</span>
+              <span className="label">
+                Trade
+                {isLoggedIn && tradeActionCount > 0 && (
+                  <span className="nav-unread-count mobile-unread-count">
+                    {tradeActionCount}
+                  </span>
+                )}
+              </span>
+            </a>
+            <a
               href="/leaderboards"
               className="mobile-nav-link"
               data-testid="mobile-nav-leaderboards-link"
               onClick={(e) => navClick(e, '/leaderboards')}
             >
-              <span className="idx">03</span>
+              <span className="idx">04</span>
               <span className="label">Leaderboards</span>
             </a>
             {isLoggedIn && (
@@ -438,7 +476,7 @@ export const Header: React.FC<HeaderProps> = ({
                 className="mobile-nav-link"
                 onClick={(e) => navClick(e, '/messages')}
               >
-                <span className="idx">04</span>
+                <span className="idx">05</span>
                 <span className="label">
                   Messages
                   {totalUnreadDms > 0 && (
@@ -450,7 +488,7 @@ export const Header: React.FC<HeaderProps> = ({
               </a>
             )}
             <a href="/access" className="mobile-nav-link" onClick={(e) => navClick(e, '/access')}>
-              <span className="idx">{isLoggedIn ? '05' : '04'}</span>
+              <span className="idx">{isLoggedIn ? '06' : '05'}</span>
               <span className="label">Admission &amp; Whitelist</span>
             </a>
           </div>

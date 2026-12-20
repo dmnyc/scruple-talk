@@ -3,7 +3,9 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { join } from 'node:path';
 import {
+  isHex64,
   normalizeNetwork,
+  parseScrupleAddress,
   type AddressAllocator,
   type AllocatedDepositAddress,
   type ChainHealthStatus,
@@ -11,6 +13,8 @@ import {
   type DetectedTxOutput,
   type PaymentBackend,
   type ScrupleNetwork,
+  type VerifiedTransactionResult,
+  type VerifiedTxOutput,
 } from '@scruple-talk/shared';
 import { aggregateDepositOutputs, createEmptyDepositResult } from './aggregate.js';
 
@@ -60,6 +64,60 @@ interface RpcDsProofEntry {
   outpoint?: unknown;
   original_txid?: string;
   conflicting_txid?: string;
+}
+
+interface RpcTxOutput {
+  addr_hash?: string;
+  addrHash?: string;
+  address?: string;
+  bech32m?: string;
+  legacy?: string;
+  amount?: number | string;
+  amount_grains?: number | string;
+  value?: number | string;
+}
+
+interface RpcGetTxResult {
+  txid?: string;
+  status?: string;
+  confirmations?: number;
+  in_mempool?: boolean;
+  block_height?: number | null;
+  double_spend_detected?: boolean;
+  outputs?: RpcTxOutput[];
+  wallet_outputs?: RpcTxOutput[];
+}
+
+function parseRpcTxOutputs(rawOutputs: RpcTxOutput[] | undefined): VerifiedTxOutput[] {
+  if (!Array.isArray(rawOutputs)) return [];
+  const outputs: VerifiedTxOutput[] = [];
+  for (const out of rawOutputs) {
+    if (!out || typeof out !== 'object') continue;
+    let addrHash: string | null = null;
+    const rawHash = out.addr_hash ?? out.addrHash;
+    if (typeof rawHash === 'string' && isHex64(rawHash.trim())) {
+      addrHash = rawHash.trim().toLowerCase();
+    } else {
+      const rawAddr = out.address ?? out.bech32m ?? out.legacy;
+      if (typeof rawAddr === 'string') {
+        const parsed = parseScrupleAddress(rawAddr);
+        if (parsed.ok) addrHash = parsed.addrHash;
+      }
+    }
+    if (!addrHash) continue;
+
+    const rawAmount = out.amount ?? out.amount_grains ?? out.value;
+    if (rawAmount === undefined || rawAmount === null) continue;
+    try {
+      const amountGrains = BigInt(rawAmount);
+      if (amountGrains > 0n) {
+        outputs.push({ addrHash, amountGrains });
+      }
+    } catch {
+      // Skip malformed output amounts
+    }
+  }
+  return outputs;
 }
 
 class RpcHttpError extends Error {
@@ -311,6 +369,81 @@ export class ScrupleRpcPaymentBackend implements PaymentBackend {
     }
 
     return results;
+  }
+
+  async verifyTransaction(txid: string): Promise<VerifiedTransactionResult> {
+    const normalizedTxid = txid.trim().toLowerCase();
+    const notFound: VerifiedTransactionResult = {
+      found: false,
+      txid: normalizedTxid,
+      confirmations: 0,
+      inMempool: false,
+      doubleSpendDetected: false,
+      blockHeight: null,
+      outputs: [],
+    };
+
+    if (!isHex64(normalizedTxid)) {
+      return notFound;
+    }
+
+    let tx: RpcGetTxResult | null | undefined;
+    let dsproofEntries: RpcDsProofEntry[];
+
+    try {
+      [tx, dsproofEntries] = await Promise.all([
+        this.rpcCall<RpcGetTxResult | null>('get_tx', { txid: normalizedTxid }),
+        this.rpcCall<RpcDsProofEntry[]>('dsproofs', {}).catch(() => [] as RpcDsProofEntry[]),
+      ]);
+    } catch (err) {
+      if (err instanceof RpcHttpError && err.statusCode === 404) {
+        return notFound;
+      }
+      if (
+        err instanceof Error &&
+        /Scruple RPC "get_tx" error:/i.test(err.message) &&
+        /not found|unknown|no such/i.test(err.message)
+      ) {
+        return notFound;
+      }
+      throw err;
+    }
+
+    if (!tx || typeof tx !== 'object') {
+      return notFound;
+    }
+
+    const dsproofTxids = new Set<string>();
+    if (Array.isArray(dsproofEntries)) {
+      for (const proof of dsproofEntries) {
+        if (typeof proof?.original_txid === 'string' && proof.original_txid) {
+          dsproofTxids.add(proof.original_txid.toLowerCase());
+        }
+        if (typeof proof?.conflicting_txid === 'string' && proof.conflicting_txid) {
+          dsproofTxids.add(proof.conflicting_txid.toLowerCase());
+        }
+      }
+    }
+
+    const confirmations = Math.max(0, Number(tx.confirmations ?? 0));
+    const inMempool =
+      confirmations === 0 &&
+      (tx.status === 'mempool' || tx.in_mempool === true || tx.status !== 'confirmed');
+    const blockHeight =
+      tx.block_height === null || tx.block_height === undefined ? null : Number(tx.block_height);
+    const doubleSpendDetected =
+      inMempool && (Boolean(tx.double_spend_detected) || dsproofTxids.has(normalizedTxid));
+    const outputs = parseRpcTxOutputs(tx.outputs ?? tx.wallet_outputs);
+
+    return {
+      found: true,
+      txid: normalizedTxid,
+      confirmations,
+      inMempool,
+      doubleSpendDetected,
+      blockHeight,
+      outputs,
+    };
   }
 
   async getHealth(): Promise<ChainHealthStatus> {
