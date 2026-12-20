@@ -36,11 +36,16 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({ url, alt, onClose 
             target="_blank"
             rel="noopener noreferrer nofollow"
             className="btn btn-sm"
-            style={{ borderColor: '#faf7ef' }}
+            style={{ borderColor: 'var(--line-strong)' }}
           >
             OPEN ORIGINAL <span className="arrow">↗</span>
           </a>
-          <button type="button" className="btn btn-sm" onClick={onClose} style={{ borderColor: '#faf7ef' }}>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onClose}
+            style={{ borderColor: 'var(--line-strong)' }}
+          >
             CLOSE ×
           </button>
         </div>

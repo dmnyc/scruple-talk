@@ -59,7 +59,7 @@
   font-weight: 600;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: var(--rust);
+  color: var(--brand-sub-ink);
 }
 
 .primary-nav {
@@ -101,6 +101,88 @@
   align-items: center;
   gap: 0.65rem;
   flex-shrink: 0;
+}
+
+.header-actions .btn-sm {
+  min-height: 38px;
+}
+
+/* Theme toggle (Light <-> Dark) */
+.theme-control {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.theme-toggle-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: var(--paper-hi);
+  color: var(--ink);
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.theme-toggle-btn:hover {
+  border-color: var(--ink);
+  background: var(--surface-hover);
+  color: var(--rust);
+}
+
+.theme-toggle-icon {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.theme-dropdown-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.theme-dropdown-icon .theme-toggle-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.theme-toggle-tip {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 220;
+  width: max-content;
+  padding: 0.22rem 0.5rem;
+  border: 1px solid var(--line-strong);
+  background: var(--paper-hi);
+  color: var(--ink-2);
+  box-shadow: var(--shadow-card);
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  line-height: 1.3;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.theme-toggle-btn:focus-visible + .theme-toggle-tip {
+  visibility: visible;
+}
+
+@media (hover: hover) {
+  .theme-toggle-btn:hover + .theme-toggle-tip {
+    visibility: visible;
+  }
 }
 
 /* Profile pill & dropdown */
@@ -199,7 +281,7 @@
   display: none;
   align-items: center;
   gap: 0.5rem;
-  min-height: 36px;
+  min-height: 38px;
   padding: 0 0.7rem;
   border: 1px solid var(--line-strong);
   background: var(--paper-hi);
@@ -758,11 +840,11 @@ code.inline-code,
   margin-top: 0.32rem;
 }
 
-/* Fenced code blocks — dark ink terminal style */
+/* Fenced code blocks — dark terminal surface across all themes */
 .code-block {
-  border: 1px solid var(--ink);
-  background: var(--ink);
-  color: var(--paper-lo);
+  border: 1px solid var(--code-block-border);
+  background: var(--code-block-bg);
+  color: var(--code-block-fg);
   overflow: hidden;
 }
 
@@ -773,7 +855,7 @@ code.inline-code,
   gap: 0.75rem;
   padding: 0.45rem 0.85rem;
   border-bottom: 1px solid var(--dark-line);
-  background: rgba(255, 255, 255, 0.03);
+  background: var(--code-block-chrome-bg);
 }
 
 .code-chrome-left {
@@ -791,7 +873,7 @@ code.inline-code,
   width: 8px;
   height: 8px;
   border-radius: 9999px;
-  background: rgba(243, 239, 228, 0.28);
+  background: var(--code-dot-bg);
 }
 
 .code-dots span:first-child {
@@ -809,7 +891,7 @@ code.inline-code,
 .code-copy-btn {
   border: 1px solid var(--dark-line);
   background: transparent;
-  color: var(--paper-lo);
+  color: var(--code-block-fg);
   font-family: var(--mono);
   font-size: 0.58rem;
   font-weight: 600;
@@ -820,7 +902,7 @@ code.inline-code,
 
 .code-copy-btn:hover {
   border-color: var(--rust);
-  color: var(--paper-hi);
+  color: var(--footer-title);
 }
 
 .code-block pre {
@@ -830,7 +912,7 @@ code.inline-code,
   font-family: var(--mono);
   font-size: 0.82rem;
   line-height: 1.62;
-  color: var(--paper-lo);
+  color: var(--code-block-fg);
 }
 
 /* Inline images */
@@ -879,7 +961,7 @@ code.inline-code,
   max-width: 860px;
   max-height: 520px;
   border: 1px solid var(--line-strong);
-  background: var(--ink);
+  background: var(--media-bg);
   object-fit: contain;
 }
 
@@ -1454,7 +1536,7 @@ code.inline-code,
 
 .qr-frame {
   border: 1px solid var(--line-strong);
-  background: var(--paper-hi);
+  background: var(--qr-paper);
   padding: 12px;
   display: inline-block;
 }
@@ -1539,7 +1621,7 @@ code.inline-code,
   text-transform: uppercase;
   padding: 0.12rem 0.4rem;
   background: var(--rust);
-  color: var(--paper-hi);
+  color: var(--on-accent);
   flex-shrink: 0;
 }
 
@@ -1589,7 +1671,7 @@ code.inline-code,
   position: fixed;
   inset: 0;
   z-index: 500;
-  background: rgba(23, 20, 13, 0.58);
+  background: var(--overlay-bg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1601,7 +1683,7 @@ code.inline-code,
   max-width: 560px;
   max-height: calc(100vh - 2.5rem);
   overflow-y: auto;
-  border: 1px solid var(--ink);
+  border: 1px solid var(--modal-border);
   background: var(--paper-hi);
   box-shadow: var(--shadow-dark);
 }
@@ -1651,18 +1733,18 @@ code.inline-code,
   display: block;
   max-width: 92vw;
   max-height: 82vh;
-  border: 1px solid var(--paper-hi);
-  background: var(--ink);
+  border: 1px solid var(--line-strong);
+  background: var(--media-bg);
 }
 
 /* ============================================================
-   Footer (dark --ink surface matching scruple.money)
+   Footer
    ============================================================ */
 .site-footer {
   margin-top: auto;
-  background: var(--ink);
-  color: var(--paper-lo);
-  border-top: 1px solid var(--ink);
+  background: var(--footer-bg);
+  color: var(--footer-fg);
+  border-top: 1px solid var(--footer-border);
   padding: 2rem 0;
 }
 
@@ -1683,7 +1765,7 @@ code.inline-code,
 .footer-title {
   font-family: var(--display);
   font-size: 1.45rem;
-  color: var(--paper-hi);
+  color: var(--footer-title);
 }
 
 .footer-meta {
@@ -1691,7 +1773,7 @@ code.inline-code,
   font-size: 0.62rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--dark-muted);
+  color: var(--footer-muted);
 }
 
 .footer-links {
@@ -1706,7 +1788,7 @@ code.inline-code,
   font-size: 0.62rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--paper-lo);
+  color: var(--footer-fg);
   text-decoration: none;
 }
 
@@ -1773,6 +1855,9 @@ code.inline-code,
 @media (max-width: 620px) {
   .brand-wordmark {
     font-size: 1.38rem;
+  }
+  .header-actions {
+    gap: 0.45rem;
   }
   .header-actions .hide-xs {
     display: none;
@@ -2004,7 +2089,7 @@ code.inline-code,
   border: 1px solid var(--rust-line);
   border-radius: 0;
   background: var(--rust);
-  color: var(--paper-hi);
+  color: var(--on-accent);
   font-family: var(--mono);
   font-size: 0.56rem;
   font-weight: 700;
