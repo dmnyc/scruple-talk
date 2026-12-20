@@ -1,11 +1,15 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  type CuratedEmojiEntry,
+  getEmojiName,
+  getUnicodeEmojiGroups,
+  isDirectCustomEmojiInput,
+  loadRecentEmojis,
+  recordRecentEmoji,
+  searchEmojiCatalog,
+} from '../lib/emoji-catalog';
 
-interface EmojiItem {
-  emoji: string;
-  keywords: string;
-}
-
-const EMOJI_CATEGORIES: Record<string, readonly EmojiItem[]> = {
+const CURATED_CATEGORIES: Record<string, readonly CuratedEmojiEntry[]> = {
   Quick: [
     { emoji: '👍', keywords: 'thumbs up like approve yes' },
     { emoji: '🔥', keywords: 'fire lit hot' },
@@ -72,7 +76,9 @@ const EMOJI_CATEGORIES: Record<string, readonly EmojiItem[]> = {
   ],
 };
 
-const TAB_KEYS = Object.keys(EMOJI_CATEGORIES);
+const CURATED_TAB_KEYS = Object.keys(CURATED_CATEGORIES);
+const ALL_CURATED_ITEMS: readonly CuratedEmojiEntry[] = Object.values(CURATED_CATEGORIES).flat();
+const QUICK_EMOJI_SET = new Set(CURATED_CATEGORIES.Quick.map((item) => item.emoji));
 
 interface EmojiPickerProps {
   onSelect: (emoji: string) => void;
@@ -80,83 +86,235 @@ interface EmojiPickerProps {
 }
 
 export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect, onClose }) => {
-  const [activeTab, setActiveTab] = useState<string>(TAB_KEYS[0]);
+  const [activeCuratedTab, setActiveCuratedTab] = useState<string>(CURATED_TAB_KEYS[0]);
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [activeUnicodeGroupIdx, setActiveUnicodeGroupIdx] = useState(0);
   const [query, setQuery] = useState('');
+  const [recentEmojis, setRecentEmojis] = useState<string[]>(() => loadRecentEmojis());
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
-  const items = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return EMOJI_CATEGORIES[activeTab] ?? [];
-    const seen = new Set<string>();
-    const matches: EmojiItem[] = [];
-    for (const list of Object.values(EMOJI_CATEGORIES)) {
-      for (const item of list) {
-        if (seen.has(item.emoji)) continue;
-        if (item.keywords.includes(q) || item.emoji.includes(q)) {
-          seen.add(item.emoji);
-          matches.push(item);
-        }
-      }
-    }
-    return matches;
-  }, [activeTab, query]);
+  const unicodeGroups = useMemo(
+    () => (catalogOpen ? getUnicodeEmojiGroups() : null),
+    [catalogOpen],
+  );
+
+  const trimmedQuery = query.trim();
+
+  const searchResults = useMemo(() => {
+    if (!trimmedQuery) return [];
+    return searchEmojiCatalog(trimmedQuery, ALL_CURATED_ITEMS);
+  }, [trimmedQuery]);
+
+  // Custom/recent emojis picked from the full catalog that aren't already in Quick
+  const recentCustom = useMemo(
+    () => recentEmojis.filter((emoji) => !QUICK_EMOJI_SET.has(emoji)),
+    [recentEmojis],
+  );
+
+  const handlePick = (emoji: string) => {
+    setRecentEmojis(recordRecentEmoji(emoji));
+    onSelect(emoji);
+    onClose?.();
+  };
+
+  const handleToggleCatalog = () => {
+    setCatalogOpen((prev) => !prev);
+    setQuery('');
+    if (gridRef.current) gridRef.current.scrollTop = 0;
+    inputRef.current?.focus();
+  };
+
+  const handleSelectUnicodeGroup = (idx: number) => {
+    setActiveUnicodeGroupIdx(idx);
+    setQuery('');
+    if (gridRef.current) gridRef.current.scrollTop = 0;
+  };
+
+  const activeUnicodeGroup = unicodeGroups?.[activeUnicodeGroupIdx] ?? null;
+  const directCustomGlyph =
+    trimmedQuery &&
+    isDirectCustomEmojiInput(trimmedQuery) &&
+    !searchResults.some((item) => item.emoji === trimmedQuery)
+      ? trimmedQuery
+      : null;
 
   return (
-    <div className="emoji-popover" role="dialog" aria-label="Emoji picker">
+    <div
+      className={`emoji-popover ${catalogOpen ? 'emoji-popover--catalog' : ''}`}
+      role="dialog"
+      aria-label="Emoji picker"
+      data-testid="emoji-picker"
+      data-catalog-mode={catalogOpen ? 'full' : 'curated'}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose?.();
+        }
+      }}
+    >
       <div className="emoji-popover-search">
         <input
-          type="text"
+          ref={inputRef}
+          type="search"
           className="input input-mono"
-          placeholder="Search emoji (scruple, fire, mine…)"
+          placeholder={
+            catalogOpen ? 'Search all 1,900+ emoji…' : 'Search emoji (scruple, fire, flag…)'
+          }
+          aria-label="Search emoji"
+          autoComplete="off"
+          spellCheck={false}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           autoFocus
         />
+        <button
+          type="button"
+          className={`emoji-catalog-toggle-btn ${catalogOpen ? 'active' : ''}`}
+          data-testid="emoji-catalog-toggle"
+          aria-pressed={catalogOpen}
+          aria-label={catalogOpen ? 'Back to curated emoji' : 'Browse full emoji picker'}
+          title={catalogOpen ? 'Back to curated emoji' : 'Browse full emoji picker'}
+          onClick={handleToggleCatalog}
+        >
+          +
+        </button>
       </div>
-      {!query.trim() && (
-        <div className="emoji-cat-tabs" role="tablist">
-          {TAB_KEYS.map((tab) => (
+
+      {!trimmedQuery && !catalogOpen && (
+        <div className="emoji-cat-tabs" role="tablist" aria-label="Curated emoji categories">
+          {CURATED_TAB_KEYS.map((tab) => (
             <button
               key={tab}
               type="button"
               role="tab"
-              aria-selected={activeTab === tab}
-              className={`emoji-cat-tab ${activeTab === tab ? 'active' : ''}`}
-              onClick={() => setActiveTab(tab)}
+              aria-selected={activeCuratedTab === tab}
+              className={`emoji-cat-tab ${activeCuratedTab === tab ? 'active' : ''}`}
+              onClick={() => setActiveCuratedTab(tab)}
             >
               {tab}
             </button>
           ))}
         </div>
       )}
-      <div className="emoji-grid">
-        {items.length === 0 ? (
-          <div
-            style={{
-              gridColumn: '1 / -1',
-              padding: '0.8rem',
-              textAlign: 'center',
-              fontFamily: 'var(--mono)',
-              fontSize: '0.68rem',
-              color: 'var(--muted)',
-            }}
-          >
-            No matching emoji
+
+      {!trimmedQuery && catalogOpen && unicodeGroups && (
+        <>
+          <div className="emoji-unicode-tabs" role="tablist" aria-label="Unicode emoji categories">
+            {unicodeGroups.map((group, idx) => (
+              <button
+                key={group.group}
+                type="button"
+                role="tab"
+                aria-selected={activeUnicodeGroupIdx === idx}
+                aria-label={group.group}
+                title={group.group}
+                className={`emoji-unicode-tab ${activeUnicodeGroupIdx === idx ? 'active' : ''}`}
+                data-testid={`emoji-unicode-tab-${idx}`}
+                onClick={() => handleSelectUnicodeGroup(idx)}
+              >
+                {group.icon}
+              </button>
+            ))}
           </div>
-        ) : (
-          items.map((item) => (
+          {activeUnicodeGroup && (
+            <div className="emoji-group-bar">
+              <span>{activeUnicodeGroup.group}</span>
+              <span>{activeUnicodeGroup.entries.length}</span>
+            </div>
+          )}
+        </>
+      )}
+
+      <div
+        ref={gridRef}
+        className={`emoji-grid ${catalogOpen || trimmedQuery ? 'emoji-grid--dense' : ''}`}
+      >
+        {trimmedQuery ? (
+          <>
+            {directCustomGlyph && (
+              <button
+                type="button"
+                className="emoji-custom-use-btn"
+                data-testid="emoji-custom-use"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => handlePick(directCustomGlyph)}
+              >
+                <span>USE CUSTOM EMOJI</span>
+                <span className="emoji-custom-use-glyph">{directCustomGlyph}</span>
+              </button>
+            )}
+            {searchResults.length === 0 && !directCustomGlyph ? (
+              <div className="emoji-empty-msg">No matching emoji</div>
+            ) : (
+              searchResults.map((item) => (
+                <button
+                  key={item.emoji}
+                  type="button"
+                  className="emoji-cell"
+                  title={item.name}
+                  aria-label={item.name}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handlePick(item.emoji)}
+                >
+                  {item.emoji}
+                </button>
+              ))
+            )}
+          </>
+        ) : catalogOpen && activeUnicodeGroup ? (
+          activeUnicodeGroup.entries.map((entry) => (
             <button
-              key={item.emoji}
+              key={entry.emoji}
               type="button"
               className="emoji-cell"
-              title={item.keywords}
-              onClick={() => {
-                onSelect(item.emoji);
-                onClose?.();
-              }}
+              title={entry.name}
+              aria-label={entry.name}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => handlePick(entry.emoji)}
             >
-              {item.emoji}
+              {entry.emoji}
             </button>
           ))
+        ) : (
+          <>
+            {activeCuratedTab === 'Quick' && recentCustom.length > 0 && (
+              <>
+                <div className="emoji-section-label">RECENT CUSTOM</div>
+                {recentCustom.map((emoji) => {
+                  const label = getEmojiName(emoji) ?? emoji;
+                  return (
+                    <button
+                      key={`recent-${emoji}`}
+                      type="button"
+                      className="emoji-cell"
+                      title={label}
+                      aria-label={label}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => handlePick(emoji)}
+                    >
+                      {emoji}
+                    </button>
+                  );
+                })}
+                <div className="emoji-section-label">QUICK PICKS</div>
+              </>
+            )}
+            {(CURATED_CATEGORIES[activeCuratedTab] ?? []).map((item) => (
+              <button
+                key={item.emoji}
+                type="button"
+                className="emoji-cell"
+                title={item.keywords}
+                aria-label={getEmojiName(item.emoji) ?? item.keywords}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => handlePick(item.emoji)}
+              >
+                {item.emoji}
+              </button>
+            ))}
+          </>
         )}
       </div>
     </div>
