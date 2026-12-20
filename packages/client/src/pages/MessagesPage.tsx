@@ -857,7 +857,7 @@ export function MessagesPage({
           ) : (
             <>
               <header className="dm-thread-head">
-                <div className="dm-thread-peer">
+                <div className="dm-thread-head-bar">
                   <button
                     type="button"
                     className="btn btn-xs btn-subtle dm-mobile-back"
@@ -865,6 +865,22 @@ export function MessagesPage({
                   >
                     ← INBOX
                   </button>
+                  <div className="dm-thread-head-actions">
+                    <span className="badge badge-olive dm-relay-badge">NIP-17 · RELAY ONLY</span>
+                    <a
+                      href={`/u/${selectedPeer}`}
+                      className="btn btn-xs btn-subtle"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        navigateTo(`/u/${selectedPeer}`);
+                      }}
+                    >
+                      PROFILE →
+                    </a>
+                  </div>
+                </div>
+
+                <div className="dm-thread-peer">
                   <Avatar pubkey={selectedPeer} profile={activePeerProfile} size={38} />
                   <div className="dm-thread-peer-meta">
                     <div className="dm-thread-peer-name">
@@ -883,20 +899,6 @@ export function MessagesPage({
                       )}
                     </div>
                   </div>
-                </div>
-
-                <div className="dm-thread-head-actions">
-                  <span className="badge badge-olive hide-xs">NIP-17 · RELAY ONLY</span>
-                  <a
-                    href={`/u/${selectedPeer}`}
-                    className="btn btn-xs btn-subtle"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      navigateTo(`/u/${selectedPeer}`);
-                    }}
-                  >
-                    PROFILE →
-                  </a>
                 </div>
               </header>
 

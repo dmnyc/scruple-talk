@@ -265,4 +265,30 @@ describe('MessagesPage layout & internal scroll', () => {
     expect(toggleBtn.disabled).toBe(true);
     messagesState.nip44Supported = true;
   });
+
+  it('splits .dm-thread-head into a top utility bar and full-width peer identity row on mobile', () => {
+    act(() => {
+      root.render(<MessagesPage peerPubkeyParam={PEER_PUBKEY} />);
+    });
+
+    const head = container.querySelector('.dm-thread-head');
+    const bar = head?.querySelector('.dm-thread-head-bar');
+    const peer = head?.querySelector('.dm-thread-peer');
+
+    expect(head).not.toBeNull();
+    expect(bar).not.toBeNull();
+    expect(peer).not.toBeNull();
+    expect(bar?.querySelector('.dm-mobile-back')).not.toBeNull();
+    expect(bar?.querySelector('.dm-thread-head-actions')).not.toBeNull();
+    // Back button is no longer squeezed beside the avatar and username
+    expect(peer?.querySelector('.dm-mobile-back')).toBeNull();
+
+    const css = fs.readFileSync(
+      path.resolve(__dirname, '../src/styles/messages.css'),
+      'utf8',
+    );
+    expect(css).toContain('.dm-thread-head {\n    flex-direction: column;');
+    expect(css).toContain('.dm-thread-peer {\n    order: 2;\n    width: 100%;');
+    expect(css).toContain('.dm-thread-head .dm-relay-badge {\n    display: none;');
+  });
 });

@@ -770,6 +770,12 @@
   align-items: center;
   gap: 0.7rem;
   min-width: 0;
+  flex: 1 1 auto;
+}
+
+.post-author-info > div {
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .post-author-name {
@@ -777,13 +783,15 @@
   font-size: 1rem;
   font-weight: 600;
   color: var(--ink);
-  line-height: 1.2;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
 
 .post-author-handle {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.4rem;
   font-family: var(--mono);
   font-size: 0.64rem;
   color: var(--muted);
@@ -791,6 +799,7 @@
 
 .post-author-nip05 {
   color: var(--olive);
+  overflow-wrap: anywhere;
 }
 
 .copy-mini-btn {
@@ -2426,6 +2435,22 @@ code.inline-code,
   .menu-toggle-label {
     display: none;
   }
+  /* Stack post header cleanly into two rows on mobile so usernames get full width */
+  .post-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+  .post-author-info {
+    width: 100%;
+    align-items: flex-start;
+  }
+  .post-meta-right {
+    width: 100%;
+    justify-content: space-between;
+    padding-top: 0.4rem;
+    border-top: 1px dashed var(--line);
+  }
   /* Keep header popovers cleanly inside mobile viewport */
   .profile-dropdown,
   .notif-dropdown {
@@ -2437,6 +2462,10 @@ code.inline-code,
     max-width: none;
     max-height: calc(100dvh - var(--header-h) - 16px);
     overflow-y: auto;
+  }
+  .notif-item-actor {
+    max-width: 100%;
+    min-width: 0;
   }
 }
 
@@ -2511,25 +2540,34 @@ code.inline-code,
   align-items: flex-start;
   gap: 1.5rem;
   flex-wrap: wrap;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.profile-identity > div {
+  flex: 1 1 200px;
+  min-width: 0;
 }
 
 .profile-h1 {
   font-family: var(--display);
-  font-size: clamp(2.4rem, 5.1vw, 3.45rem);
+  font-size: clamp(2.1rem, 5.1vw, 3.45rem);
   font-weight: 400;
   line-height: 1.05;
   color: var(--ink);
   margin-bottom: 0.53rem;
+  overflow-wrap: anywhere;
 }
 
 .profile-handle {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.45rem 0.75rem;
   flex-wrap: wrap;
   font-family: var(--mono);
-  font-size: 1.05rem;
+  font-size: clamp(0.82rem, 2.8vw, 1.05rem);
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .profile-handle .copy-mini-btn {
@@ -2680,6 +2718,13 @@ code.inline-code,
 }
 
 @media (max-width: 760px) {
+  .profile-masthead {
+    padding: 1.35rem 1.1rem;
+    gap: 1.25rem;
+  }
+  .profile-identity {
+    gap: 0.95rem;
+  }
   .profile-masthead-aside {
     align-items: flex-start;
     width: 100%;
@@ -3008,12 +3053,18 @@ code.inline-code,
 }
 
 .lb-member-meta {
+  flex: 1 1 auto;
   min-width: 0;
 }
 
 .lb-member-name {
   font-weight: 600;
   color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.lb-member-meta .author-sub {
+  overflow-wrap: anywhere;
 }
 
 .lb-row:hover .lb-member-name {

@@ -147,6 +147,12 @@ describe('Mobile header responsiveness & horizontal overflow prevention', () => 
 
     // Mobile dropdowns stay inside viewport instead of using negative right offsets
     expect(forumCss).not.toContain('right: -48px');
+
+    // Mobile post headers stack into two rows and profile headings wrap without squashing
+    expect(forumCss).toContain('.post-header {\n    flex-direction: column;');
+    expect(forumCss).toContain('.post-author-info {\n    width: 100%;');
+    const profileH1 = forumCss.match(/\.profile-h1\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(profileH1).toContain('overflow-wrap: anywhere;');
   });
 
   it('renders accessible avatar trigger, menu badge indicator, and mutually exclusive drawer/profile dropdown', () => {
