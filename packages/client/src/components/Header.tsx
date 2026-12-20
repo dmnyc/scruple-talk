@@ -5,10 +5,12 @@ import { getDisplayName } from '../lib/profile-pool';
 import { useAuth } from '../state/AuthContext';
 import { useMessages } from '../state/MessagesContext';
 import { useRelay } from '../state/RelayContext';
+import { THEME_INFO, useTheme } from '../state/ThemeContext';
 import { useProfile } from '../state/useProfile';
 import { Avatar } from './Avatar';
 import { ScrupleMedallion } from './BrandMark';
 import { NotificationsMenu } from './NotificationsMenu';
+import { ThemeIcon, ThemeToggle } from './ThemeToggle';
 
 interface HeaderProps {
   currentPath: string;
@@ -20,6 +22,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
   const { pubkey, npub, mode, disconnect } = useAuth();
   const { connectionState, isWhitelistedConnected, isRestricted, reconnect } = useRelay();
   const { totalUnreadDms } = useMessages();
+  const { nextTheme, cycleTheme } = useTheme();
   const profile = useProfile(pubkey);
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -198,6 +201,17 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
                   <button
                     type="button"
                     className="profile-dropdown-item"
+                    data-testid="dropdown-theme-toggle"
+                    onClick={(e) => cycleTheme(e.currentTarget)}
+                  >
+                    <span>SWITCH TO {THEME_INFO[nextTheme].name.toUpperCase()}</span>
+                    <span className="theme-dropdown-icon">
+                      <ThemeIcon target={nextTheme} size={15} />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-dropdown-item"
                     onClick={() => {
                       setDropdownOpen(false);
                       void disconnect();
@@ -309,6 +323,17 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
                   <button
                     type="button"
                     className="profile-dropdown-item"
+                    data-testid="dropdown-theme-toggle"
+                    onClick={(e) => cycleTheme(e.currentTarget)}
+                  >
+                    <span>SWITCH TO {THEME_INFO[nextTheme].name.toUpperCase()}</span>
+                    <span className="theme-dropdown-icon">
+                      <ThemeIcon target={nextTheme} size={15} />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-dropdown-item"
                     onClick={() => {
                       setDropdownOpen(false);
                       void disconnect();
@@ -335,6 +360,8 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
               <span />
             </span>
           </button>
+
+          <ThemeToggle />
         </div>
       </div>
 

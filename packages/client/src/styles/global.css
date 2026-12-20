@@ -34,14 +34,14 @@ body::before {
   inset: 0;
   z-index: 9999;
   pointer-events: none;
-  opacity: 0.32;
-  mix-blend-mode: multiply;
+  opacity: var(--grain-opacity);
+  mix-blend-mode: var(--grain-blend);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)' opacity='.5'/%3E%3C/svg%3E");
 }
 
 ::selection {
-  background: var(--rust);
-  color: var(--paper-hi);
+  background: var(--selection-bg);
+  color: var(--selection-fg);
 }
 
 :focus-visible {
@@ -55,8 +55,8 @@ body::before {
   top: -100px;
   left: 1rem;
   z-index: 10000;
-  background: var(--ink);
-  color: var(--paper);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
   font-family: var(--mono);
   font-size: 0.6875rem;
   font-weight: 600;
@@ -64,7 +64,7 @@ body::before {
   text-transform: uppercase;
   padding: 0.65rem 1rem;
   text-decoration: none;
-  border: 1px solid var(--ink);
+  border: 1px solid var(--btn-bg);
 }
 
 .skip:focus {
@@ -292,10 +292,10 @@ button {
   gap: 0.5rem;
   min-height: 44px;
   padding: 0 1.25rem;
-  border: 1px solid var(--ink);
+  border: 1px solid var(--btn-bg);
   border-radius: 0;
-  background: var(--ink);
-  color: var(--paper-hi);
+  background: var(--btn-bg);
+  color: var(--btn-fg);
   font-family: var(--mono);
   font-size: 0.6875rem;
   font-weight: 600;
@@ -307,9 +307,9 @@ button {
 }
 
 .btn:hover:not(:disabled) {
-  background: var(--rust);
-  border-color: var(--rust);
-  color: var(--paper-hi);
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-bg);
+  color: var(--btn-hover-fg);
 }
 
 .btn:active:not(:disabled) {
@@ -324,13 +324,13 @@ button {
 .btn-ghost {
   background: transparent;
   color: var(--ink);
-  border: 1px solid var(--ink);
+  border: 1px solid var(--btn-ghost-border);
 }
 
 .btn-ghost:hover:not(:disabled) {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper-hi);
+  background: var(--btn-bg);
+  border-color: var(--btn-bg);
+  color: var(--btn-fg);
 }
 
 .btn-subtle {
@@ -354,19 +354,19 @@ button {
 .btn-rust-outline:hover:not(:disabled) {
   background: var(--rust);
   border-color: var(--rust);
-  color: var(--paper-hi);
+  color: var(--on-accent);
 }
 
 .btn-olive {
   background: var(--olive);
   border-color: var(--olive);
-  color: var(--paper-hi);
+  color: var(--on-accent);
 }
 
 .btn-olive:hover:not(:disabled) {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--paper-hi);
+  background: var(--btn-bg);
+  border-color: var(--btn-bg);
+  color: var(--btn-fg);
 }
 
 .btn-sm {
@@ -543,7 +543,7 @@ button {
 }
 
 .badge-neutral {
-  background: rgba(23, 20, 13, 0.05);
+  background: var(--badge-neutral-bg);
   color: var(--ink-2);
   border: 1px solid var(--line);
 }
@@ -606,7 +606,7 @@ button {
 .select {
   width: 100%;
   border: 1px solid var(--line-strong);
-  background: var(--paper-hi);
+  background: var(--input-bg);
   color: var(--ink);
   border-radius: 0;
   padding: 0.68rem 0.85rem;
@@ -648,9 +648,9 @@ button {
 }
 
 .ledger-table thead th {
-  background: var(--ink);
-  color: var(--paper-hi);
-  border: 1px solid var(--ink);
+  background: var(--table-head-bg);
+  color: var(--table-head-fg);
+  border: 1px solid var(--table-head-border);
   font-family: var(--mono);
   font-size: 0.6rem;
   font-weight: 600;
@@ -703,6 +703,49 @@ button {
 .callout-gold {
   border-left-color: var(--gold);
   background: var(--gold-soft);
+}
+
+/* Radial feathered theme transition expanding from the toggle button */
+@property --theme-wipe-front {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme-wipe]::view-transition {
+    pointer-events: none;
+  }
+
+  :root[data-theme-wipe]::view-transition-old(root),
+  :root[data-theme-wipe]::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+
+  :root[data-theme-wipe]::view-transition-new(root) {
+    --theme-wipe-feather: clamp(100px, 22vmax, 340px);
+    mask-image: radial-gradient(
+      circle at var(--theme-wipe-origin),
+      black calc(var(--theme-wipe-front) - var(--theme-wipe-feather)),
+      transparent var(--theme-wipe-front)
+    );
+    -webkit-mask-image: radial-gradient(
+      circle at var(--theme-wipe-origin),
+      black calc(var(--theme-wipe-front) - var(--theme-wipe-feather)),
+      transparent var(--theme-wipe-front)
+    );
+    animation: theme-radial-wipe 360ms ease-out both;
+  }
+}
+
+@keyframes theme-radial-wipe {
+  from {
+    --theme-wipe-front: 0px;
+  }
+  to {
+    --theme-wipe-front: calc(var(--theme-wipe-radius) + var(--theme-wipe-feather));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

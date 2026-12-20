@@ -10,6 +10,19 @@
     />
     <meta name="robots" content="index, follow" />
     <meta name="theme-color" content="#f3efe4" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('scruple-talk-theme');
+          var t = raw === 'dark' || raw === 'pitch' ? 'dark' : raw === 'light' ? 'light' : null;
+          if (t) {
+            document.documentElement.dataset.theme = t;
+            var m = document.querySelector('meta[name="theme-color"]');
+            if (m) m.content = t === 'dark' ? '#050404' : '#f3efe4';
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="canonical" href="https://talk.scruple.money/" />
 
     <!-- Icons -->

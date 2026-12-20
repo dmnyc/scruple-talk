@@ -1,7 +1,10 @@
-/* Scruple Talk — Core Design Tokens (exact match to scruple.money) */
+/* Scruple Talk — Core Design Tokens (Light & Dark) */
 
-:root {
-  /* Core paper & ink */
+:root,
+[data-theme='light'] {
+  color-scheme: light;
+
+  /* Light palette */
   --paper: #f3efe4;
   --paper-hi: #faf7ef;
   --paper-lo: #e9e2d1;
@@ -29,17 +32,55 @@
 
   --sage: #78a47b;
   --wordmark-ink: #1e2a21;
+  --brand-sub-ink: #a83a1e;
 
-  /* Surfaces & hard offset shadows */
+  /* Surfaces, controls & chrome */
   --header-bg: rgba(243, 239, 228, 0.9);
   --surface-tint: rgba(23, 20, 13, 0.03);
   --surface-zebra: rgba(23, 20, 13, 0.024);
   --surface-hover-tint: rgba(23, 20, 13, 0.04);
   --surface-hover: #ffffff;
+  --input-bg: #faf7ef;
+  --badge-neutral-bg: rgba(23, 20, 13, 0.05);
   --code-inline-bg: rgba(23, 20, 13, 0.07);
   --dark-line: rgba(243, 239, 228, 0.22);
   --dark-muted: rgba(243, 239, 228, 0.58);
 
+  --btn-bg: #17140d;
+  --btn-fg: #faf7ef;
+  --btn-hover-bg: #a83a1e;
+  --btn-hover-fg: #faf7ef;
+  --btn-ghost-border: #17140d;
+  --on-accent: #faf7ef;
+
+  --selection-bg: #a83a1e;
+  --selection-fg: #faf7ef;
+
+  --table-head-bg: #17140d;
+  --table-head-fg: #faf7ef;
+  --table-head-border: #17140d;
+
+  --code-block-bg: #17140d;
+  --code-block-fg: #e9e2d1;
+  --code-block-border: #17140d;
+  --code-block-chrome-bg: rgba(255, 255, 255, 0.03);
+  --code-dot-bg: rgba(243, 239, 228, 0.28);
+
+  --footer-bg: #17140d;
+  --footer-border: #17140d;
+  --footer-title: #faf7ef;
+  --footer-fg: #e9e2d1;
+  --footer-muted: rgba(243, 239, 228, 0.58);
+
+  --overlay-bg: rgba(23, 20, 13, 0.58);
+  --modal-border: #17140d;
+  --media-bg: #17140d;
+  --qr-paper: #faf7ef;
+
+  --grain-opacity: 0.32;
+  --grain-blend: multiply;
+
+  /* Hard offset shadows */
   --shadow-card: 7px 7px 0 rgba(23, 20, 13, 0.06);
   --shadow-panel: 10px 10px 0 rgba(23, 20, 13, 0.06);
   --shadow-dark: 10px 10px 0 rgba(23, 20, 13, 0.1);
@@ -54,6 +95,90 @@
   --gutter: clamp(1.15rem, 4vw, 4.5rem);
   --max: 1320px;
   --header-h: 72px;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Dark palette (aligned with Mill's blackout palette, keeping bright brand wordmark) */
+  --paper: #050404;
+  --paper-hi: #0e0c0b;
+  --paper-lo: #0a0908;
+  --ink: #a59d8b;
+  --ink-2: #938b7a;
+  --muted: #857d6c;
+  --line: rgba(216, 209, 196, 0.07);
+  --line-strong: rgba(216, 209, 196, 0.14);
+
+  /* Brand & semantic accents */
+  --rust: #c4806a;
+  --rust-deep: #d19480;
+  --rust-soft: rgba(196, 128, 106, 0.1);
+  --rust-badge: rgba(196, 128, 106, 0.16);
+  --rust-line: rgba(196, 128, 106, 0.3);
+
+  --olive: #7f9a88;
+  --olive-soft: rgba(127, 154, 136, 0.1);
+  --olive-line: rgba(127, 154, 136, 0.28);
+
+  --gold: #a98f6f;
+  --gold-dark-bg: #b9b19f;
+  --gold-soft: rgba(169, 143, 111, 0.1);
+  --gold-line: rgba(169, 143, 111, 0.28);
+
+  --sage: #7f9a88;
+  --wordmark-ink: #f3efe4;
+  --brand-sub-ink: #d8764f;
+
+  /* Surfaces, controls & chrome */
+  --header-bg: rgba(5, 4, 4, 0.88);
+  --surface-tint: rgba(216, 209, 196, 0.025);
+  --surface-zebra: rgba(216, 209, 196, 0.02);
+  --surface-hover-tint: rgba(216, 209, 196, 0.045);
+  --surface-hover: #131110;
+  --input-bg: #030303;
+  --badge-neutral-bg: rgba(197, 189, 175, 0.08);
+  --code-inline-bg: rgba(197, 189, 175, 0.08);
+  --dark-line: rgba(216, 209, 196, 0.09);
+  --dark-muted: #857d6c;
+
+  --btn-bg: #aaa294;
+  --btn-fg: #12100e;
+  --btn-hover-bg: #b9b19f;
+  --btn-hover-fg: #12100e;
+  --btn-ghost-border: rgba(216, 209, 196, 0.18);
+  --on-accent: #12100e;
+
+  --selection-bg: rgba(197, 189, 175, 0.3);
+  --selection-fg: #d2cabb;
+
+  --table-head-bg: #131110;
+  --table-head-fg: #938b7a;
+  --table-head-border: rgba(216, 209, 196, 0.09);
+
+  --code-block-bg: #030303;
+  --code-block-fg: #a59d8b;
+  --code-block-border: rgba(216, 209, 196, 0.09);
+  --code-block-chrome-bg: rgba(216, 209, 196, 0.025);
+  --code-dot-bg: rgba(216, 209, 196, 0.16);
+
+  --footer-bg: #0a0908;
+  --footer-border: rgba(216, 209, 196, 0.07);
+  --footer-title: #f3efe4;
+  --footer-fg: #938b7a;
+  --footer-muted: #857d6c;
+
+  --overlay-bg: rgba(0, 0, 0, 0.78);
+  --modal-border: rgba(216, 209, 196, 0.14);
+  --media-bg: #030303;
+  --qr-paper: #faf7ef;
+
+  --grain-opacity: 0.035;
+  --grain-blend: soft-light;
+
+  --shadow-card: inset 0 1px 0 rgba(216, 209, 196, 0.055), 7px 7px 0 rgba(0, 0, 0, 0.55);
+  --shadow-panel: inset 0 1px 0 rgba(216, 209, 196, 0.055), 10px 10px 0 rgba(0, 0, 0, 0.62);
+  --shadow-dark: inset 0 1px 0 rgba(216, 209, 196, 0.055), 10px 10px 0 rgba(0, 0, 0, 0.72);
 }
 
 @media (max-width: 900px) {

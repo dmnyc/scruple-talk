@@ -17,6 +17,7 @@ import { ForumProvider } from './state/ForumContext';
 import { MessagesProvider } from './state/MessagesContext';
 import { NotificationsProvider } from './state/NotificationsContext';
 import { RelayProvider } from './state/RelayContext';
+import { ThemeProvider } from './state/ThemeContext';
 
 type RouteMatch =
   | { view: 'index' }
@@ -184,19 +185,21 @@ const AppShell: React.FC = () => {
 };
 
 export const App: React.FC = () => (
-  <ConfigProvider>
-    <AuthProvider>
-      <RelayProvider>
-        <ForumProvider>
-          <MessagesProvider>
-            <NotificationsProvider>
-              <AppShell />
-            </NotificationsProvider>
-          </MessagesProvider>
-        </ForumProvider>
-      </RelayProvider>
-    </AuthProvider>
-  </ConfigProvider>
+  <ThemeProvider>
+    <ConfigProvider>
+      <AuthProvider>
+        <RelayProvider>
+          <ForumProvider>
+            <MessagesProvider>
+              <NotificationsProvider>
+                <AppShell />
+              </NotificationsProvider>
+            </MessagesProvider>
+          </ForumProvider>
+        </RelayProvider>
+      </AuthProvider>
+    </ConfigProvider>
+  </ThemeProvider>
 );
 
 export default App;
