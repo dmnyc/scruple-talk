@@ -108,7 +108,17 @@
 }
 
 .header-actions .btn-sm {
-  min-height: 38px;
+  min-height: 34px;
+  padding: 0 0.4rem;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+}
+
+.header-actions .btn-sm:hover:not(:disabled) {
+  border: none;
+  background: transparent;
+  color: var(--rust);
 }
 
 /* Theme toggle (Light <-> Dark) */
@@ -220,25 +230,25 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
-  min-height: 38px;
-  padding: 0 0.75rem;
-  border: 1px solid var(--line-strong);
-  background: var(--paper-hi);
+  gap: 0.5rem;
+  min-height: 34px;
+  padding: 0 0.35rem;
+  border: none;
+  background: transparent;
   color: var(--ink);
   font-family: var(--serif);
   font-size: 0.88rem;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition: color 0.14s ease;
 }
 
-.profile-pill:hover {
-  border-color: var(--ink);
-  background: var(--surface-hover);
+.profile-pill:hover,
+.profile-pill[aria-expanded='true'] {
+  color: var(--rust);
 }
 
 .profile-pill-unpaid {
-  border-color: var(--rust-line);
-  background: var(--rust-badge);
+  border: none;
+  background: transparent;
   color: var(--rust-deep);
 }
 
@@ -309,28 +319,34 @@
   position: relative;
   display: none;
   align-items: center;
-  gap: 0.5rem;
-  min-height: 38px;
-  padding: 0 0.7rem;
-  border: 1px solid var(--line-strong);
-  background: var(--paper-hi);
+  gap: 0.45rem;
+  min-height: 34px;
+  padding: 0 0.35rem;
+  border: none;
+  background: transparent;
   color: var(--ink);
   font-family: var(--mono);
   font-size: 0.625rem;
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+  transition: color 0.14s ease;
+}
+
+.menu-toggle:hover,
+.menu-toggle[aria-expanded='true'] {
+  color: var(--rust);
 }
 
 .menu-toggle-dot {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 5px;
+  right: 5px;
   width: 7px;
   height: 7px;
   border-radius: 9999px;
   background: var(--rust);
-  box-shadow: 0 0 0 1.5px var(--paper-hi);
+  box-shadow: 0 0 0 1.5px var(--paper);
   pointer-events: none;
 }
 
@@ -346,7 +362,12 @@
   height: 1.5px;
   width: 100%;
   background: var(--ink);
-  transition: transform 0.16s ease;
+  transition: transform 0.16s ease, background-color 0.14s ease;
+}
+
+.menu-toggle:hover .menu-icon span,
+.menu-toggle[aria-expanded='true'] .menu-icon span {
+  background: var(--rust);
 }
 
 .menu-toggle[aria-expanded='true'] .menu-icon span:first-child {
@@ -2367,16 +2388,16 @@ code.inline-code,
     display: none;
   }
   .header-actions .btn-sm {
-    min-height: 36px;
-    padding: 0 0.7rem;
+    min-height: 34px;
+    padding: 0 0.3rem;
     font-size: 0.6rem;
     letter-spacing: 0.1em;
   }
   /* Compact avatar-only user prefs / account trigger on mobile */
   .profile-pill {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
     padding: 0;
     gap: 0;
     justify-content: center;
@@ -2387,17 +2408,17 @@ code.inline-code,
   }
   .profile-pill .status-dot {
     position: absolute;
-    bottom: 2px;
-    right: 2px;
+    bottom: 4px;
+    right: 4px;
     width: 7px;
     height: 7px;
-    box-shadow: 0 0 0 1.5px var(--paper-hi);
+    box-shadow: 0 0 0 1.5px var(--paper);
   }
   /* Compact icon-only menu button on mobile */
   .menu-toggle {
-    width: 36px;
-    height: 36px;
-    min-height: 36px;
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
     padding: 0;
     gap: 0;
     justify-content: center;
@@ -2430,16 +2451,37 @@ code.inline-code,
 }
 
 @media (max-width: 460px) {
-  /* Show Scruple medallion + TALK when the full wordmark won't fit comfortably */
+  /* Scale down full Scruple | TALK lockup so it fits cleanly on mobile phones */
+  .brand-lockup {
+    gap: 0.4rem;
+  }
+  .brand-medallion {
+    width: 26px;
+    height: 26px;
+  }
+  .brand-wordmark {
+    font-size: 1.15rem;
+  }
+  .brand-divider {
+    height: 15px;
+  }
+  .brand-sub {
+    font-size: 0.6rem;
+    letter-spacing: 0.12em;
+  }
+  .header-actions {
+    gap: 0.25rem;
+  }
+}
+
+@media (max-width: 340px) {
+  /* Fallback to medallion + TALK only on ultra-narrow viewports where "Scruple" won't fit */
   .brand-wordmark,
   .brand-divider {
     display: none;
   }
-  .brand-lockup {
-    gap: 0.45rem;
-  }
   .brand-sub {
-    font-size: 0.72rem;
+    font-size: 0.68rem;
     letter-spacing: 0.14em;
   }
 }

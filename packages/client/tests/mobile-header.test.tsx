@@ -118,14 +118,31 @@ describe('Mobile header responsiveness & horizontal overflow prevention', () => 
     const htmlBlock = globalCss.match(/html\s*\{[^}]*\}/)?.[0] ?? '';
     expect(htmlBlock).toContain('overflow-x: clip');
 
-    // Mobile <= 680px collapses profile pill to 36px avatar-only, hides Aa toggle, compacts menu toggle
+    // Top-right header actions are frameless (no border or card box)
+    for (const selector of [
+      '.header-actions .btn-sm',
+      '.profile-pill',
+      '.profile-pill-unpaid',
+      '.menu-toggle',
+    ]) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const block = forumCss.match(new RegExp(`${escaped}\\s*\\{[^}]*\\}`))?.[0] ?? '';
+      expect(block).toContain('border: none;');
+      expect(block).toContain('background: transparent;');
+    }
+
+    // Mobile <= 680px collapses profile pill to 34px avatar-only, hides Aa toggle, compacts menu toggle
     expect(forumCss).toContain('@media (max-width: 680px)');
     expect(forumCss).toContain('.header-actions .prefs-control');
     expect(forumCss).toContain('.profile-pill-name,\n  .profile-pill-status-text');
     expect(forumCss).toContain('.menu-toggle-label');
 
-    // Narrow mobile <= 460px shows medallion + TALK only when "Scruple" won't fit
+    // Mobile <= 460px scales down "Scruple" wordmark to fit comfortably alongside compact actions
     expect(forumCss).toContain('@media (max-width: 460px)');
+    expect(forumCss).toContain('font-size: 1.15rem;');
+
+    // Ultra-narrow <= 340px falls back to medallion + TALK only when "Scruple" won't fit
+    expect(forumCss).toContain('@media (max-width: 340px)');
     expect(forumCss).toContain('.brand-wordmark,\n  .brand-divider');
 
     // Mobile dropdowns stay inside viewport instead of using negative right offsets
