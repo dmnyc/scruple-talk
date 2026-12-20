@@ -49,3 +49,7 @@ export function useConfig(): ConfigContextValue {
   if (!ctx) throw new Error('useConfig must be used inside ConfigProvider');
   return ctx;
 }
+
+export function useOptionalConfig(): ConfigContextValue | null {
+  return useContext(ConfigContext);
+}

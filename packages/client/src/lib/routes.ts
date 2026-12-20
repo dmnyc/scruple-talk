@@ -136,3 +136,95 @@ export function matchRoute(locationStr: string): RouteMatch {
 
   return { view: 'index' };
 }
+
+export interface ForumPostLinkRef {
+  url: string;
+  path: string;
+  topicId: string;
+  targetPostId?: string;
+}
+
+export interface ForumLinkParseOptions {
+  currentOrigin?: string;
+  relayUrl?: string;
+}
+
+function normalizeHostname(rawUrl?: string | null): string | null {
+  if (!rawUrl) return null;
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function isAllowedForumHost(hostname: string, options?: ForumLinkParseOptions): boolean {
+  const host = hostname.toLowerCase();
+  if (host === 'talk.scruple.money' || host.endsWith('.scruple.money')) {
+    return true;
+  }
+
+  const currentOrigin =
+    options?.currentOrigin ??
+    (typeof window !== 'undefined' && window.location ? window.location.origin : '');
+  const currentHost = normalizeHostname(currentOrigin);
+  if (currentHost && host === currentHost) {
+    return true;
+  }
+
+  const relayHost = normalizeHostname(options?.relayUrl);
+  if (relayHost) {
+    if (host === relayHost) return true;
+    if (relayHost.startsWith('relay.') && host === relayHost.slice('relay.'.length)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Parses an HTTP(S) URL pointing to a forum topic or individual message on this
+ * Scruple Talk instance (supporting `/t/<topicId>`, `/t/<topicId>/<postId>`,
+ * `/topic/...`, `#post-<postId>`, and `#<eventId>`). Returns `null` for external
+ * sites or non-post routes.
+ */
+export function parseForumPostLink(
+  rawUrl: string,
+  options?: ForumLinkParseOptions,
+): ForumPostLinkRef | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+
+  if (!isAllowedForumHost(parsed.hostname, options)) {
+    return null;
+  }
+
+  const route = matchRoute(`${parsed.pathname}${parsed.hash}`);
+  if (route.view !== 'topic') return null;
+
+  const topicId = route.topicId.trim().toLowerCase();
+  if (!HEX_EVENT_ID_RE.test(topicId)) return null;
+
+  const targetPostId = route.targetPostId?.trim().toLowerCase();
+  if (targetPostId && !HEX_EVENT_ID_RE.test(targetPostId)) return null;
+
+  const normalizedTarget =
+    targetPostId && targetPostId !== topicId ? targetPostId : undefined;
+
+  return {
+    url: rawUrl,
+    path: buildTopicPostPath(topicId, normalizedTarget),
+    topicId,
+    ...(normalizedTarget ? { targetPostId: normalizedTarget } : {}),
+  };
+}
+

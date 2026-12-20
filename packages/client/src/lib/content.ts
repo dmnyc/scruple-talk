@@ -1,4 +1,9 @@
 import { nip19 } from 'nostr-tools';
+import {
+  parseForumPostLink,
+  type ForumLinkParseOptions,
+  type ForumPostLinkRef,
+} from './routes';
 
 export type InlineNode =
   | { type: 'text'; text: string }
@@ -333,3 +338,76 @@ export function extractReferencedPubkeys(content: string): string[] {
   }
   return Array.from(pubkeys);
 }
+
+function collectForumLinksFromInline(
+  nodes: readonly InlineNode[],
+  options: ForumLinkParseOptions | undefined,
+  seen: Set<string>,
+  out: ForumPostLinkRef[],
+): void {
+  for (const node of nodes) {
+    if (node.type === 'link') {
+      const ref = parseForumPostLink(node.url, options);
+      if (ref && !seen.has(ref.path)) {
+        seen.add(ref.path);
+        out.push(ref);
+      }
+    } else if (node.type === 'bold' || node.type === 'italic' || node.type === 'strike') {
+      collectForumLinksFromInline(node.children, options, seen, out);
+    }
+  }
+}
+
+function collectForumLinksFromBlocks(
+  blocks: readonly ContentBlock[],
+  options: ForumLinkParseOptions | undefined,
+  seen: Set<string>,
+  out: ForumPostLinkRef[],
+): void {
+  for (const block of blocks) {
+    if (block.type === 'paragraph' || block.type === 'heading') {
+      collectForumLinksFromInline(block.children, options, seen, out);
+    } else if (block.type === 'blockquote') {
+      collectForumLinksFromBlocks(block.blocks, options, seen, out);
+    } else if (block.type === 'list') {
+      for (const item of block.items) {
+        collectForumLinksFromInline(item, options, seen, out);
+      }
+    }
+  }
+}
+
+/**
+ * Extracts unique linked forum post references from message content while
+ * ignoring URLs inside inline code spans or fenced code blocks.
+ */
+export function extractForumPostLinks(
+  content: string,
+  options?: ForumLinkParseOptions,
+): ForumPostLinkRef[] {
+  const blocks = parseContent(content);
+  const seen = new Set<string>();
+  const out: ForumPostLinkRef[] = [];
+  collectForumLinksFromBlocks(blocks, options, seen, out);
+  return out;
+}
+
+/**
+ * Converts Markdown-ish forum post text into a concise plain-text excerpt
+ * suitable for preview cards.
+ */
+export function summarizePostExcerpt(content: string, maxLen = 180): string {
+  const cleaned = content
+    .replace(/```[\s\S]*?```/g, ' [code] ')
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, (_, alt: string) => (alt.trim() ? `[${alt.trim()}]` : '[image]'))
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^>\s?/gm, '')
+    .replace(/(\*\*|~~|\*|`)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
