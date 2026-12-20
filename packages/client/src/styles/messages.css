@@ -416,6 +416,134 @@
   margin-top: 0.5rem;
 }
 
+/* Linked forum post preview cards inside DM bubbles */
+.dm-post-preview {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--rust);
+  background: var(--paper);
+  transition: border-color 0.14s ease, background-color 0.14s ease, transform 0.12s ease;
+}
+
+.dm-bubble--out .dm-post-preview {
+  background: var(--paper-hi);
+  border-color: var(--rust-line);
+  border-left-color: var(--rust);
+}
+
+.dm-post-preview:hover,
+.dm-post-preview:focus-visible {
+  border-color: var(--rust);
+  background: var(--surface-hover);
+}
+
+.dm-post-preview--muted {
+  border-left-color: var(--muted);
+}
+
+.dm-post-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.35rem;
+}
+
+.dm-post-preview-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.dm-post-preview-cat {
+  font-family: var(--mono);
+  font-size: 0.56rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dm-post-preview-time {
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.dm-post-preview-title {
+  font-family: var(--serif);
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+  margin-bottom: 0.32rem;
+}
+
+.dm-post-preview:hover .dm-post-preview-title {
+  color: var(--rust-deep);
+}
+
+.dm-post-preview-author {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.32rem;
+}
+
+.dm-post-preview-author-name {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dm-post-preview-excerpt {
+  font-family: var(--body);
+  font-size: calc(0.88rem * var(--reading-scale, 1));
+  line-height: 1.48;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.dm-post-preview-status {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.dm-post-preview-foot {
+  margin-top: 0.45rem;
+  padding-top: 0.35rem;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.dm-post-preview-cta {
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--rust);
+}
+
 /* Composer */
 .dm-composer {
   padding: 0.85rem 1.15rem;

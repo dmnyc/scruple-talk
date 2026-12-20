@@ -10,17 +10,28 @@ import React, {
 } from 'react';
 import { nip19 } from 'nostr-tools';
 import {
+  DEFAULT_FORUM_CATEGORIES,
+  NOSTR_KINDS,
   normalizePubkey,
   pubkeyToNpub,
   truncateNpub,
+  type ParsedReply,
+  type ParsedTopic,
 } from '@scruple-talk/shared';
 import { AuthorName } from '../components/AuthorName';
 import { Avatar } from '../components/Avatar';
 import { ContentRenderer } from '../components/ContentRenderer';
+import {
+  collectMissingDmPreviewIds,
+  ForumPostPreviewCard,
+} from '../components/ForumPostPreviewCard';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
+import { extractForumPostLinks } from '../lib/content';
 import { formatExactTimestamp, formatRelativeTime } from '../lib/format';
 import { getDisplayName, profilePool } from '../lib/profile-pool';
+import type { ForumLinkParseOptions, ForumPostLinkRef } from '../lib/routes';
 import { useAuth } from '../state/AuthContext';
+import { useOptionalConfig } from '../state/ConfigContext';
 import { useForum } from '../state/ForumContext';
 import { useMessages, type DmConversation } from '../state/MessagesContext';
 import { useRelay } from '../state/RelayContext';
@@ -181,14 +192,23 @@ const MemberSuggestionRow: React.FC<MemberSuggestionRowProps> = ({
   );
 };
 
+const EMPTY_TOPICS_MAP: ReadonlyMap<string, ParsedTopic> = new Map();
+const EMPTY_REPLIES_MAP: ReadonlyMap<string, ParsedReply> = new Map();
+const DM_PREVIEW_DEBOUNCE_MS = 40;
+
 export function MessagesPage({
   peerPubkeyParam,
   onNavigate,
   onOpenAuth,
 }: MessagesPageProps): ReactElement {
   const { pubkey } = useAuth();
-  const { isWhitelistedConnected } = useRelay();
-  const { postCountByAuthor } = useForum();
+  const optionalConfig = useOptionalConfig();
+  const { isWhitelistedConnected, relayUrl, subscribe } = useRelay();
+  const forum = useForum();
+  const postCountByAuthor = forum.postCountByAuthor;
+  const topicsById = forum.topicsById ?? EMPTY_TOPICS_MAP;
+  const repliesById = forum.repliesById ?? EMPTY_REPLIES_MAP;
+  const ingestEvent = forum.ingestEvent;
   const {
     conversations,
     messagesByPeer,
@@ -241,9 +261,17 @@ export function MessagesPage({
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [settledPreviewIds, setSettledPreviewIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const messagesListRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const topicsByIdRef = useRef(topicsById);
+  topicsByIdRef.current = topicsById;
+  const repliesByIdRef = useRef(repliesById);
+  repliesByIdRef.current = repliesById;
+  const requestedPreviewIdsRef = useRef<Set<string>>(new Set());
+  const activePreviewUnsubsRef = useRef<Set<() => void>>(new Set());
+  const previewReqSeqRef = useRef(0);
 
   // Sync URL param changes into active peer state
   useEffect(() => {
@@ -281,9 +309,137 @@ export function MessagesPage({
     };
   }, [setActivePeerPubkey]);
 
+  // Reset preview fetch tracking on relay connection changes or unmount
+  useEffect(() => {
+    requestedPreviewIdsRef.current.clear();
+    setSettledPreviewIds(new Set());
+    return () => {
+      for (const unsub of activePreviewUnsubsRef.current) {
+        unsub();
+      }
+      activePreviewUnsubsRef.current.clear();
+      requestedPreviewIdsRef.current.clear();
+    };
+  }, [isWhitelistedConnected]);
+
   const activeMessages = useMemo(
     () => (selectedPeer ? (messagesByPeer.get(selectedPeer) ?? []) : []),
     [messagesByPeer, selectedPeer],
+  );
+
+  const forumLinkOptions = useMemo<ForumLinkParseOptions>(
+    () => ({ relayUrl }),
+    [relayUrl],
+  );
+
+  const categoryNameBySlug = useMemo(() => {
+    const categories = optionalConfig?.config.categories ?? DEFAULT_FORUM_CATEGORIES;
+    const map = new Map<string, string>();
+    for (const c of categories) map.set(c.slug, c.name);
+    return map;
+  }, [optionalConfig]);
+
+  const activeForumLinks = useMemo(() => {
+    const seen = new Set<string>();
+    const links: ForumPostLinkRef[] = [];
+    for (const msg of activeMessages) {
+      for (const ref of extractForumPostLinks(msg.content, forumLinkOptions)) {
+        if (!seen.has(ref.path)) {
+          seen.add(ref.path);
+          links.push(ref);
+        }
+      }
+    }
+    return links;
+  }, [activeMessages, forumLinkOptions]);
+
+  // Fetch any linked forum topics/replies not already cached in ForumContext
+  useEffect(() => {
+    if (!isWhitelistedConnected || !ingestEvent || activeForumLinks.length === 0) return;
+
+    const toRequest = collectMissingDmPreviewIds({
+      links: activeForumLinks,
+      topicsById,
+      repliesById,
+      alreadyRequestedIds: requestedPreviewIdsRef.current,
+    });
+    if (toRequest.length === 0) return;
+
+    const timer = setTimeout(() => {
+      const freshIds = toRequest.filter(
+        (id) =>
+          !requestedPreviewIdsRef.current.has(id) &&
+          !topicsByIdRef.current.has(id) &&
+          !repliesByIdRef.current.has(id),
+      );
+      if (freshIds.length === 0) return;
+
+      for (const id of freshIds) {
+        requestedPreviewIdsRef.current.add(id);
+      }
+
+      const subId = `dm-preview-${++previewReqSeqRef.current}`;
+      let finished = false;
+      let unsub: (() => void) | null = null;
+      const closeSub = () => {
+        if (finished) return;
+        finished = true;
+        if (unsub) {
+          activePreviewUnsubsRef.current.delete(unsub);
+          const fn = unsub;
+          unsub = null;
+          fn();
+        }
+        setSettledPreviewIds((prev) => {
+          const next = new Set(prev);
+          for (const id of freshIds) next.add(id);
+          return next;
+        });
+      };
+
+      unsub = subscribe(
+        subId,
+        [{ ids: freshIds, kinds: [NOSTR_KINDS.FORUM_TOPIC, NOSTR_KINDS.FORUM_REPLY] }],
+        {
+          onEvent: (ev) => ingestEvent(ev),
+          onEose: closeSub,
+          onClosed: closeSub,
+        },
+      );
+
+      if (finished) {
+        unsub();
+        unsub = null;
+      } else {
+        activePreviewUnsubsRef.current.add(unsub);
+      }
+    }, DM_PREVIEW_DEBOUNCE_MS);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [
+    isWhitelistedConnected,
+    activeForumLinks,
+    topicsById,
+    repliesById,
+    subscribe,
+    ingestEvent,
+  ]);
+
+  const renderForumPostPreview = useCallback(
+    (link: ForumPostLinkRef, key: string) => (
+      <ForumPostPreviewCard
+        key={key}
+        link={link}
+        topicsById={topicsById}
+        repliesById={repliesById}
+        categoryNameBySlug={categoryNameBySlug}
+        settledIds={settledPreviewIds}
+        onNavigate={navigateTo}
+      />
+    ),
+    [topicsById, repliesById, categoryNameBySlug, settledPreviewIds, navigateTo],
   );
 
   const activePeerProfile = useProfile(selectedPeer);
@@ -721,6 +877,9 @@ export function MessagesPage({
                         <ContentRenderer
                           content={msg.content}
                           onOpenTopic={(id) => navigateTo(`/t/${id}`)}
+                          onNavigate={navigateTo}
+                          forumLinkOptions={forumLinkOptions}
+                          renderForumPostPreview={renderForumPostPreview}
                         />
                       </div>
                     </article>

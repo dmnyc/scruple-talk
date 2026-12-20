@@ -8,12 +8,20 @@ import {
 } from '../lib/content';
 import { copyToClipboard } from '../lib/format';
 import { getDisplayName, profilePool } from '../lib/profile-pool';
+import {
+  parseForumPostLink,
+  type ForumLinkParseOptions,
+  type ForumPostLinkRef,
+} from '../lib/routes';
 import { useHydrateProfiles, useProfile } from '../state/useProfile';
 
 interface ContentRendererProps {
   content: string;
   onImageClick?: (url: string, alt?: string) => void;
   onOpenTopic?: (eventId: string) => void;
+  onNavigate?: (path: string) => void;
+  forumLinkOptions?: ForumLinkParseOptions;
+  renderForumPostPreview?: (ref: ForumPostLinkRef, key: string) => React.ReactNode;
 }
 
 const NostrProfileChip: React.FC<{ pubkey: string; bech32: string }> = ({ pubkey, bech32 }) => {
@@ -146,11 +154,62 @@ const CodeBlockView: React.FC<{ lang: string; code: string }> = ({ lang, code })
   );
 };
 
+interface RenderContext {
+  onImageClick?: (url: string, alt?: string) => void;
+  onOpenTopic?: (eventId: string) => void;
+  onNavigate?: (path: string) => void;
+  forumLinkOptions?: ForumLinkParseOptions;
+  renderForumPostPreview?: (ref: ForumPostLinkRef, key: string) => React.ReactNode;
+}
+
+function trimInlineEdges(nodes: InlineNode[]): InlineNode[] {
+  const result = nodes.slice();
+
+  while (result.length > 0 && result[0].type === 'text') {
+    const trimmedStart = result[0].text.replace(/^\s+/, '');
+    if (trimmedStart.length === 0) {
+      result.shift();
+    } else {
+      result[0] = { type: 'text', text: trimmedStart };
+      break;
+    }
+  }
+
+  while (result.length > 0) {
+    const lastIdx = result.length - 1;
+    const last = result[lastIdx];
+    if (last.type !== 'text') break;
+    const trimmedEnd = last.text.replace(/\s+$/, '');
+    if (trimmedEnd.length === 0) {
+      result.pop();
+    } else {
+      result[lastIdx] = { type: 'text', text: trimmedEnd };
+      break;
+    }
+  }
+
+  return result;
+}
+
+function collectNestedCustomForumLinks(
+  nodes: readonly InlineNode[],
+  options: ForumLinkParseOptions | undefined,
+  out: ForumPostLinkRef[],
+): void {
+  for (const node of nodes) {
+    if (node.type === 'link') {
+      const ref = parseForumPostLink(node.url, options);
+      if (ref) out.push(ref);
+    } else if (node.type === 'bold' || node.type === 'italic' || node.type === 'strike') {
+      collectNestedCustomForumLinks(node.children, options, out);
+    }
+  }
+}
+
 function renderInlineNodes(
   nodes: InlineNode[],
   keyPrefix: string,
-  onImageClick?: (url: string, alt?: string) => void,
-  onOpenTopic?: (eventId: string) => void,
+  ctx: RenderContext,
 ): React.ReactNode[] {
   return nodes.map((node, idx) => {
     const key = `${keyPrefix}-${idx}`;
@@ -158,30 +217,38 @@ function renderInlineNodes(
       case 'text':
         return <React.Fragment key={key}>{node.text}</React.Fragment>;
       case 'bold':
-        return (
-          <strong key={key}>
-            {renderInlineNodes(node.children, key, onImageClick, onOpenTopic)}
-          </strong>
-        );
+        return <strong key={key}>{renderInlineNodes(node.children, key, ctx)}</strong>;
       case 'italic':
-        return (
-          <em key={key}>
-            {renderInlineNodes(node.children, key, onImageClick, onOpenTopic)}
-          </em>
-        );
+        return <em key={key}>{renderInlineNodes(node.children, key, ctx)}</em>;
       case 'strike':
-        return (
-          <del key={key}>
-            {renderInlineNodes(node.children, key, onImageClick, onOpenTopic)}
-          </del>
-        );
+        return <del key={key}>{renderInlineNodes(node.children, key, ctx)}</del>;
       case 'code':
         return (
           <code key={key} className="inline-code">
             {node.code}
           </code>
         );
-      case 'link':
+      case 'link': {
+        const forumRef =
+          ctx.onNavigate || ctx.renderForumPostPreview
+            ? parseForumPostLink(node.url, ctx.forumLinkOptions)
+            : null;
+        if (forumRef && ctx.onNavigate) {
+          return (
+            <a
+              key={key}
+              href={forumRef.path}
+              className="content-link"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                ctx.onNavigate?.(forumRef.path);
+              }}
+            >
+              {node.label}
+            </a>
+          );
+        }
         return (
           <a
             key={key}
@@ -193,21 +260,22 @@ function renderInlineNodes(
             {node.label}
           </a>
         );
+      }
       case 'image':
-        return <InlineImage key={key} url={node.url} alt={node.alt} onImageClick={onImageClick} />;
+        return <InlineImage key={key} url={node.url} alt={node.alt} onImageClick={ctx.onImageClick} />;
       case 'video':
         return <InlineVideo key={key} url={node.url} alt={node.alt} />;
       case 'nostr_profile':
         return <NostrProfileChip key={key} pubkey={node.pubkey} bech32={node.bech32} />;
       case 'nostr_event': {
         const short = truncateNpub(node.bech32, 10, 6);
-        if (onOpenTopic) {
+        if (ctx.onOpenTopic) {
           return (
             <button
               key={key}
               type="button"
               className="nostr-chip"
-              onClick={() => onOpenTopic(node.eventId)}
+              onClick={() => ctx.onOpenTopic?.(node.eventId)}
               title={node.raw}
             >
               ↗ {short}
@@ -226,33 +294,88 @@ function renderInlineNodes(
   });
 }
 
+function renderParagraphBlock(
+  children: InlineNode[],
+  key: string,
+  ctx: RenderContext,
+): React.ReactNode {
+  if (!ctx.renderForumPostPreview) {
+    return (
+      <p key={key} style={{ whiteSpace: 'pre-wrap' }}>
+        {renderInlineNodes(children, key, ctx)}
+      </p>
+    );
+  }
+
+  const elements: React.ReactNode[] = [];
+  let buffer: InlineNode[] = [];
+  const deferredPreviews: ForumPostLinkRef[] = [];
+  let segmentIdx = 0;
+
+  const flushBuffer = () => {
+    const trimmed = trimInlineEdges(buffer);
+    buffer = [];
+    if (trimmed.length === 0) return;
+    const segKey = `${key}-s${segmentIdx++}`;
+    elements.push(
+      <p key={segKey} style={{ whiteSpace: 'pre-wrap' }}>
+        {renderInlineNodes(trimmed, segKey, ctx)}
+      </p>,
+    );
+  };
+
+  children.forEach((node, idx) => {
+    if (node.type === 'link') {
+      const ref = parseForumPostLink(node.url, ctx.forumLinkOptions);
+      if (ref) {
+        if (node.label === node.url) {
+          flushBuffer();
+          elements.push(ctx.renderForumPostPreview!(ref, `${key}-fp${idx}`));
+          return;
+        }
+        deferredPreviews.push(ref);
+      }
+    } else if (node.type === 'bold' || node.type === 'italic' || node.type === 'strike') {
+      collectNestedCustomForumLinks(node.children, ctx.forumLinkOptions, deferredPreviews);
+    }
+    buffer.push(node);
+  });
+
+  flushBuffer();
+
+  const seenDeferred = new Set<string>();
+  deferredPreviews.forEach((ref, idx) => {
+    if (seenDeferred.has(ref.path)) return;
+    seenDeferred.add(ref.path);
+    elements.push(ctx.renderForumPostPreview!(ref, `${key}-dfp${idx}`));
+  });
+
+  if (elements.length === 1) return elements[0];
+  return <React.Fragment key={key}>{elements}</React.Fragment>;
+}
+
 function renderBlocks(
   blocks: ContentBlock[],
   keyPrefix: string,
-  onImageClick?: (url: string, alt?: string) => void,
-  onOpenTopic?: (eventId: string) => void,
+  ctx: RenderContext,
 ): React.ReactNode[] {
   return blocks.map((block, idx) => {
     const key = `${keyPrefix}-b${idx}`;
     switch (block.type) {
       case 'heading':
         return block.level === 3 ? (
-          <h3 key={key}>{renderInlineNodes(block.children, key, onImageClick, onOpenTopic)}</h3>
+          <h3 key={key}>{renderInlineNodes(block.children, key, ctx)}</h3>
         ) : (
-          <h4 key={key}>{renderInlineNodes(block.children, key, onImageClick, onOpenTopic)}</h4>
+          <h4 key={key}>{renderInlineNodes(block.children, key, ctx)}</h4>
         );
       case 'paragraph':
-        return (
-          <p key={key} style={{ whiteSpace: 'pre-wrap' }}>
-            {renderInlineNodes(block.children, key, onImageClick, onOpenTopic)}
-          </p>
-        );
+        return renderParagraphBlock(block.children, key, ctx);
       case 'codeblock':
         return <CodeBlockView key={key} lang={block.lang} code={block.code} />;
       case 'blockquote':
         return (
           <blockquote key={key} className="content-quote">
-            {renderBlocks(block.blocks, key, onImageClick, onOpenTopic)}
+            {renderBlocks(block.blocks, key, ctx)}
           </blockquote>
         );
       case 'list':
@@ -260,7 +383,7 @@ function renderBlocks(
           <ol key={key}>
             {block.items.map((item, itemIdx) => (
               <li key={`${key}-li${itemIdx}`}>
-                {renderInlineNodes(item, `${key}-li${itemIdx}`, onImageClick, onOpenTopic)}
+                {renderInlineNodes(item, `${key}-li${itemIdx}`, ctx)}
               </li>
             ))}
           </ol>
@@ -268,13 +391,13 @@ function renderBlocks(
           <ul key={key}>
             {block.items.map((item, itemIdx) => (
               <li key={`${key}-li${itemIdx}`}>
-                {renderInlineNodes(item, `${key}-li${itemIdx}`, onImageClick, onOpenTopic)}
+                {renderInlineNodes(item, `${key}-li${itemIdx}`, ctx)}
               </li>
             ))}
           </ul>
         );
       case 'image':
-        return <InlineImage key={key} url={block.url} alt={block.alt} onImageClick={onImageClick} />;
+        return <InlineImage key={key} url={block.url} alt={block.alt} onImageClick={ctx.onImageClick} />;
       case 'video':
         return <InlineVideo key={key} url={block.url} alt={block.alt} />;
       default:
@@ -287,6 +410,9 @@ export const ContentRenderer: React.FC<ContentRendererProps> = ({
   content,
   onImageClick,
   onOpenTopic,
+  onNavigate,
+  forumLinkOptions,
+  renderForumPostPreview,
 }) => {
   const blocks = useMemo(() => parseContent(content), [content]);
   const referencedPubkeys = useMemo(() => extractReferencedPubkeys(content), [content]);
@@ -296,5 +422,13 @@ export const ContentRenderer: React.FC<ContentRendererProps> = ({
   // Also ensure cached lookup stays reactive if pre-populated synchronously (e.g. SSR/tests)
   void profilePool;
 
-  return <div className="doc">{renderBlocks(blocks, 'root', onImageClick, onOpenTopic)}</div>;
+  const ctx: RenderContext = {
+    onImageClick,
+    onOpenTopic,
+    onNavigate,
+    forumLinkOptions,
+    renderForumPostPreview,
+  };
+
+  return <div className="doc">{renderBlocks(blocks, 'root', ctx)}</div>;
 };
