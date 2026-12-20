@@ -7,6 +7,8 @@
   position: sticky;
   top: 0;
   z-index: 100;
+  width: 100%;
+  max-width: 100%;
   height: var(--header-h);
   background: var(--header-bg);
   backdrop-filter: blur(14px);
@@ -16,16 +18,18 @@
 
 .header-inner {
   height: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1.25rem;
+  gap: 1.1rem;
 }
 
 .brand-lockup {
   display: inline-flex;
   align-items: center;
   gap: 0.65rem;
+  min-width: 0;
   text-decoration: none;
   flex-shrink: 0;
 }
@@ -213,6 +217,7 @@
 }
 
 .profile-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
@@ -250,6 +255,7 @@
   top: calc(100% + 6px);
   right: 0;
   width: 270px;
+  max-width: calc(100vw - 1.5rem);
   border: 1px solid var(--line-strong);
   background: var(--paper-hi);
   box-shadow: var(--shadow-card);
@@ -300,6 +306,7 @@
 
 /* Mobile menu toggle & drawer */
 .menu-toggle {
+  position: relative;
   display: none;
   align-items: center;
   gap: 0.5rem;
@@ -313,6 +320,18 @@
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+}
+
+.menu-toggle-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--rust);
+  box-shadow: 0 0 0 1.5px var(--paper-hi);
+  pointer-events: none;
 }
 
 .menu-icon {
@@ -339,9 +358,13 @@
 }
 
 .mobile-drawer {
+  width: 100%;
+  max-width: 100%;
+  max-height: calc(100dvh - var(--header-h));
+  overflow-y: auto;
   border-bottom: 1px solid var(--line-strong);
   background: var(--paper);
-  padding: 1.25rem var(--gutter) 1.75rem;
+  padding: 1.15rem var(--gutter) 1.5rem;
 }
 
 .mobile-nav-list {
@@ -354,10 +377,11 @@
 .mobile-nav-link {
   display: flex;
   align-items: baseline;
-  gap: 1rem;
+  gap: 0.9rem;
   padding: 0.65rem 0;
   border-bottom: 1px solid var(--line);
   text-decoration: none;
+  min-width: 0;
 }
 
 .mobile-nav-link .idx {
@@ -365,13 +389,15 @@
   font-size: 0.68rem;
   font-weight: 600;
   color: var(--rust);
+  flex-shrink: 0;
 }
 
 .mobile-nav-link .label {
   font-family: var(--display);
-  font-size: 1.9rem;
-  line-height: 1.05;
+  font-size: clamp(1.5rem, 6.2vw, 1.9rem);
+  line-height: 1.08;
   color: var(--ink);
+  min-width: 0;
 }
 
 /* ============================================================
@@ -552,8 +578,9 @@
 
 .toolbar-search {
   padding: 0.45rem 0.75rem;
-  min-width: 220px;
-  flex: 0 1 280px;
+  min-width: 0;
+  flex: 1 1 220px;
+  max-width: 100%;
 }
 
 .toolbar-search .input {
@@ -2249,12 +2276,28 @@ code.inline-code,
 /* ============================================================
    Responsive Breakpoints (scruple.money breakpoints)
    ============================================================ */
-@media (max-width: 1080px) {
+@media (max-width: 1240px) {
+  .header-inner {
+    gap: 0.85rem;
+  }
+  .primary-nav {
+    gap: 0.95rem;
+  }
+  .profile-pill-name {
+    max-width: 112px;
+  }
+  .header-actions .hide-md {
+    display: none;
+  }
+}
+
+@media (max-width: 1140px) {
   .primary-nav {
     display: none;
   }
   .menu-toggle {
     display: inline-flex;
+    order: 10;
   }
   .gate-split {
     grid-template-columns: 1fr;
@@ -2302,22 +2345,102 @@ code.inline-code,
   }
 }
 
-@media (max-width: 620px) {
+@media (max-width: 680px) {
+  .header-inner {
+    gap: 0.5rem;
+  }
+  .brand-lockup {
+    gap: 0.5rem;
+  }
+  .brand-medallion {
+    width: 28px;
+    height: 28px;
+  }
   .brand-wordmark {
-    font-size: 1.38rem;
+    font-size: 1.32rem;
   }
   .header-actions {
-    gap: 0.45rem;
+    gap: 0.35rem;
   }
-  .header-actions .hide-xs {
+  .header-actions .hide-xs,
+  .header-actions .prefs-control {
     display: none;
   }
+  .header-actions .btn-sm {
+    min-height: 36px;
+    padding: 0 0.7rem;
+    font-size: 0.6rem;
+    letter-spacing: 0.1em;
+  }
+  /* Compact avatar-only user prefs / account trigger on mobile */
+  .profile-pill {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .profile-pill-name,
+  .profile-pill-status-text {
+    display: none;
+  }
+  .profile-pill .status-dot {
+    position: absolute;
+    bottom: 2px;
+    right: 2px;
+    width: 7px;
+    height: 7px;
+    box-shadow: 0 0 0 1.5px var(--paper-hi);
+  }
+  /* Compact icon-only menu button on mobile */
+  .menu-toggle {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  .menu-toggle-label {
+    display: none;
+  }
+  /* Keep header popovers cleanly inside mobile viewport */
+  .profile-dropdown,
+  .notif-dropdown {
+    position: fixed;
+    top: calc(var(--header-h) + 6px);
+    left: 0.75rem;
+    right: 0.75rem;
+    width: auto;
+    max-width: none;
+    max-height: calc(100dvh - var(--header-h) - 16px);
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 620px) {
   .composer-footer {
     flex-direction: column;
     align-items: stretch;
   }
   .composer-footer .btn {
     width: 100%;
+  }
+}
+
+@media (max-width: 460px) {
+  /* Show Scruple medallion + TALK when the full wordmark won't fit comfortably */
+  .brand-wordmark,
+  .brand-divider {
+    display: none;
+  }
+  .brand-lockup {
+    gap: 0.45rem;
+  }
+  .brand-sub {
+    font-size: 0.72rem;
+    letter-spacing: 0.14em;
   }
 }
 
@@ -2788,10 +2911,16 @@ code.inline-code,
   color: var(--rust);
 }
 
-@media (max-width: 620px) {
+@media (max-width: 680px) {
   .notif-dropdown {
-    right: -48px;
-    width: min(340px, calc(100vw - 1.5rem));
+    position: fixed;
+    top: calc(var(--header-h) + 6px);
+    left: 0.75rem;
+    right: 0.75rem;
+    width: auto;
+    max-width: none;
+    max-height: calc(100dvh - var(--header-h) - 16px);
+    overflow-y: auto;
   }
 }
 

@@ -14,6 +14,8 @@ html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   scroll-behavior: smooth;
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 body {
@@ -25,6 +27,7 @@ body {
   font-optical-sizing: auto;
   line-height: 1.6;
   overflow-x: clip;
+  max-width: 100%;
 }
 
 /* Signature tactile cotton rag-paper grain overlay */
@@ -101,17 +104,23 @@ button {
 
 .app-shell {
   min-height: 100vh;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
 .app-main {
   flex: 1 0 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .container {
   width: 100%;
   max-width: var(--max);
+  min-width: 0;
   margin-inline: auto;
   padding-inline: var(--gutter);
 }
