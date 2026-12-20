@@ -760,3 +760,19 @@ button {
     animation: none;
   }
 }
+
+/* Prevent iOS Safari auto-zoom on focused form controls (< 16px triggers zoom) */
+@media (max-width: 760px) {
+  input,
+  textarea,
+  select,
+  .input,
+  .input-mono,
+  .select {
+    font-size: 16px;
+  }
+
+  .textarea {
+    font-size: max(16px, calc(1rem * var(--reading-scale, 1)));
+  }
+}
