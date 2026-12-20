@@ -2704,3 +2704,163 @@ code.inline-code,
     min-height: 36px;
   }
 }
+
+/* ============================================================
+   Public URL Link Preview Cards (Forum Posts & DMs)
+   ============================================================ */
+.url-preview {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 0.9rem;
+  max-width: 620px;
+  text-decoration: none;
+  color: inherit;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--ink-2);
+  background: var(--paper);
+  overflow: hidden;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.post-body .dm-post-preview {
+  max-width: 620px;
+}
+
+.dm-bubble--out .url-preview {
+  background: var(--paper-hi);
+  border-color: var(--rust-line);
+  border-left-color: var(--rust);
+}
+
+.url-preview:hover,
+.url-preview:focus-visible {
+  border-color: var(--rust);
+  border-left-color: var(--rust);
+  background: var(--surface-hover);
+}
+
+.url-preview--loading {
+  border-left-color: var(--muted);
+}
+
+.url-preview-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.72rem 0.88rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.url-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.url-preview-site-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.url-preview-favicon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.url-preview-site {
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.url-preview-ext {
+  font-family: var(--mono);
+  font-size: 0.68rem;
+  color: var(--rust);
+  flex-shrink: 0;
+}
+
+.url-preview-title {
+  font-family: var(--serif);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.url-preview:hover .url-preview-title {
+  color: var(--rust-deep);
+}
+
+.url-preview-desc {
+  font-family: var(--body);
+  font-size: calc(0.86rem * var(--reading-scale, 1));
+  line-height: 1.46;
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.url-preview-foot {
+  margin-top: auto;
+  padding-top: 0.3rem;
+  border-top: 1px dashed var(--line);
+}
+
+.url-preview-url {
+  display: block;
+  font-family: var(--mono);
+  font-size: 0.58rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.url-preview-media {
+  flex: 0 0 132px;
+  width: 132px;
+  border-left: 1px solid var(--line);
+  background: var(--paper-lo);
+  overflow: hidden;
+}
+
+.url-preview-media img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@media (max-width: 560px) {
+  .url-preview--with-media {
+    flex-direction: column-reverse;
+    gap: 0;
+  }
+  .url-preview-media {
+    flex: none;
+    width: 100%;
+    height: 148px;
+    border-left: none;
+    border-bottom: 1px solid var(--line);
+  }
+}

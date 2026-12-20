@@ -880,6 +880,7 @@ export function MessagesPage({
                           onNavigate={navigateTo}
                           forumLinkOptions={forumLinkOptions}
                           renderForumPostPreview={renderForumPostPreview}
+                          enableUrlPreviews
                         />
                       </div>
                     </article>

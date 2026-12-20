@@ -10,6 +10,7 @@ import {
   type CreateInvoiceRequest,
   type HealthResponse,
   type InvoiceStatusResponse,
+  type LinkPreviewResponse,
   type PayWithEcashRequest,
   type SimulatePaymentRequest,
   type SimulateTradeTxRequest,
@@ -136,6 +137,13 @@ export function payWithEcash(payload: PayWithEcashRequest): Promise<InvoiceStatu
       token: payload.token.trim(),
     }),
   });
+}
+
+export function fetchLinkPreview(url: string, signal?: AbortSignal): Promise<LinkPreviewResponse> {
+  return requestJson<LinkPreviewResponse>(
+    `/api/link-preview?url=${encodeURIComponent(url.trim())}`,
+    signal ? { signal } : undefined,
+  );
 }
 
 export interface VerifyTradeTxOptions {

@@ -10,13 +10,24 @@ import {
 import { Avatar } from '../components/Avatar';
 import { AuthorName, ProfileLink } from '../components/AuthorName';
 import { ContentRenderer } from '../components/ContentRenderer';
+import {
+  collectMissingDmPreviewIds,
+  ForumPostPreviewCard,
+} from '../components/ForumPostPreviewCard';
 import { ImageLightbox } from '../components/ImageLightbox';
 import { PostComposer } from '../components/PostComposer';
 import { ReactionBar } from '../components/ReactionBar';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
+import { extractForumPostLinks } from '../lib/content';
 import { copyToClipboard, formatExactTimestamp, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
-import { buildTopicPostPath, buildTopicPostUrl, type NavigateOptions } from '../lib/routes';
+import {
+  buildTopicPostPath,
+  buildTopicPostUrl,
+  type ForumLinkParseOptions,
+  type ForumPostLinkRef,
+  type NavigateOptions,
+} from '../lib/routes';
 import { useAuth } from '../state/AuthContext';
 import { useConfig } from '../state/ConfigContext';
 import { useForum } from '../state/ForumContext';
@@ -56,6 +67,8 @@ interface PostCardProps {
   onImageClick: (url: string, alt?: string) => void;
   onOpenTopic: (eventId: string) => void;
   onNavigate: (path: string, options?: NavigateOptions) => void;
+  forumLinkOptions?: ForumLinkParseOptions;
+  renderForumPostPreview?: (ref: ForumPostLinkRef, key: string) => React.ReactNode;
 }
 
 function getScrollBehavior(): ScrollBehavior {
@@ -89,6 +102,8 @@ const PostCard: React.FC<PostCardProps> = ({
   onImageClick,
   onOpenTopic,
   onNavigate,
+  forumLinkOptions,
+  renderForumPostPreview,
 }) => {
   const profile = useProfile(pubkey);
   const parentProfile = useProfile(parentRef?.authorPubkey);
@@ -216,6 +231,10 @@ const PostCard: React.FC<PostCardProps> = ({
           content={content}
           onImageClick={onImageClick}
           onOpenTopic={onOpenTopic}
+          onNavigate={(path) => onNavigate(path)}
+          forumLinkOptions={forumLinkOptions}
+          renderForumPostPreview={renderForumPostPreview}
+          enableUrlPreviews
         />
       </div>
 
@@ -293,7 +312,7 @@ export const TopicPage: React.FC<TopicPageProps> = ({
 }) => {
   const { config } = useConfig();
   const { pubkey } = useAuth();
-  const { isWhitelistedConnected, subscribe } = useRelay();
+  const { isWhitelistedConnected, relayUrl, subscribe } = useRelay();
   const {
     topicsById,
     repliesByTopicId,
@@ -392,6 +411,129 @@ export const TopicPage: React.FC<TopicPageProps> = ({
   const replies: ParsedReply[] = repliesByTopicId.get(resolvedTopicId) ?? [];
   const topicAuthorProfile = useProfile(topic?.pubkey);
   const replyTargetProfile = useProfile(replyTarget?.pubkey);
+
+  const [settledPreviewIds, setSettledPreviewIds] = useState<ReadonlySet<string>>(() => new Set());
+  const topicsByIdRef = useRef(topicsById);
+  topicsByIdRef.current = topicsById;
+  const repliesByIdRef = useRef(repliesById);
+  repliesByIdRef.current = repliesById;
+  const requestedPreviewIdsRef = useRef<Set<string>>(new Set());
+  const activePreviewUnsubsRef = useRef<Set<() => void>>(new Set());
+  const previewReqSeqRef = useRef(0);
+
+  const forumLinkOptions = useMemo<ForumLinkParseOptions>(() => ({ relayUrl }), [relayUrl]);
+
+  const categoryNameBySlug = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of config.categories) map.set(c.slug, c.name);
+    return map;
+  }, [config.categories]);
+
+  const threadForumLinks = useMemo(() => {
+    const seen = new Set<string>();
+    const links: ForumPostLinkRef[] = [];
+    const contents: string[] = [];
+    if (topic) contents.push(topic.content);
+    for (const r of replies) contents.push(r.content);
+    for (const body of contents) {
+      for (const ref of extractForumPostLinks(body, forumLinkOptions)) {
+        if (!seen.has(ref.path)) {
+          seen.add(ref.path);
+          links.push(ref);
+        }
+      }
+    }
+    return links;
+  }, [topic, replies, forumLinkOptions]);
+
+  useEffect(() => {
+    requestedPreviewIdsRef.current.clear();
+    setSettledPreviewIds(new Set());
+    return () => {
+      for (const unsub of activePreviewUnsubsRef.current) {
+        unsub();
+      }
+      activePreviewUnsubsRef.current.clear();
+      requestedPreviewIdsRef.current.clear();
+    };
+  }, [isWhitelistedConnected]);
+
+  useEffect(() => {
+    if (!isWhitelistedConnected || !ingestEvent || threadForumLinks.length === 0) return;
+
+    const toRequest = collectMissingDmPreviewIds({
+      links: threadForumLinks,
+      topicsById,
+      repliesById,
+      alreadyRequestedIds: requestedPreviewIdsRef.current,
+    });
+    if (toRequest.length === 0) return;
+
+    const timer = setTimeout(() => {
+      const freshIds = toRequest.filter(
+        (id) =>
+          !requestedPreviewIdsRef.current.has(id) &&
+          !topicsByIdRef.current.has(id) &&
+          !repliesByIdRef.current.has(id),
+      );
+      if (freshIds.length === 0) return;
+
+      for (const id of freshIds) requestedPreviewIdsRef.current.add(id);
+
+      const subId = `topic-preview-${++previewReqSeqRef.current}`;
+      let finished = false;
+      let unsub: (() => void) | null = null;
+      const closeSub = () => {
+        if (finished) return;
+        finished = true;
+        if (unsub) {
+          activePreviewUnsubsRef.current.delete(unsub);
+          const fn = unsub;
+          unsub = null;
+          fn();
+        }
+        setSettledPreviewIds((prev) => {
+          const next = new Set(prev);
+          for (const id of freshIds) next.add(id);
+          return next;
+        });
+      };
+
+      unsub = subscribe(
+        subId,
+        [{ ids: freshIds, kinds: [NOSTR_KINDS.FORUM_TOPIC, NOSTR_KINDS.FORUM_REPLY] }],
+        {
+          onEvent: (ev) => ingestEvent(ev),
+          onEose: closeSub,
+          onClosed: closeSub,
+        },
+      );
+
+      if (finished) {
+        unsub();
+        unsub = null;
+      } else {
+        activePreviewUnsubsRef.current.add(unsub);
+      }
+    }, 40);
+
+    return () => clearTimeout(timer);
+  }, [isWhitelistedConnected, ingestEvent, threadForumLinks, topicsById, repliesById, subscribe]);
+
+  const renderForumPostPreview = useCallback(
+    (ref: ForumPostLinkRef, key: string) => (
+      <ForumPostPreviewCard
+        key={key}
+        link={ref}
+        topicsById={topicsById}
+        repliesById={repliesById}
+        categoryNameBySlug={categoryNameBySlug}
+        settledIds={settledPreviewIds}
+        onNavigate={(path) => onNavigate(path)}
+      />
+    ),
+    [topicsById, repliesById, categoryNameBySlug, settledPreviewIds, onNavigate],
+  );
 
   // Post index map (#1 = OP, #2..N = replies in chronological order)
   const postLookup = useMemo(() => {
@@ -575,6 +717,8 @@ export const TopicPage: React.FC<TopicPageProps> = ({
           onImageClick={(url, alt) => setLightbox({ url, alt })}
           onOpenTopic={(id) => onNavigate(`/t/${id}`)}
           onNavigate={onNavigate}
+          forumLinkOptions={forumLinkOptions}
+          renderForumPostPreview={renderForumPostPreview}
         />
         {children.map((child) => renderReplyNode(child, Math.min(depth + 1, 4)))}
       </div>
@@ -727,6 +871,8 @@ export const TopicPage: React.FC<TopicPageProps> = ({
         onImageClick={(url, alt) => setLightbox({ url, alt })}
         onOpenTopic={(id) => onNavigate(`/t/${id}`)}
         onNavigate={onNavigate}
+        forumLinkOptions={forumLinkOptions}
+        renderForumPostPreview={renderForumPostPreview}
       />
 
       {/* Replies Stream Header */}

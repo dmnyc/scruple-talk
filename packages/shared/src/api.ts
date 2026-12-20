@@ -92,6 +92,18 @@ export interface HealthResponse {
   pendingInvoices: number;
 }
 
+export interface LinkPreviewResponse {
+  url: string;
+  finalUrl: string;
+  hostname: string;
+  title: string | null;
+  description: string | null;
+  siteName: string | null;
+  image: string | null;
+  favicon: string | null;
+  fetchedAt: number;
+}
+
 export interface TradeTxOutputDTO {
   addrHash: string;
   amountGrains: number;

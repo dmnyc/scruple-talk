@@ -419,8 +419,10 @@ describe('MessagesPage forum post preview cards', () => {
     expect(settledCard?.textContent).toContain('could not be found');
   });
 
-  it('leaves external non-forum links as standard links without preview cards', () => {
-    setActiveMessages([makeDm('See https://example.com/posts/123 for details')]);
+  it('renders public non-forum links via UrlPreviewCard rather than ForumPostPreviewCard and keeps localhost links plain', () => {
+    setActiveMessages([
+      makeDm('See https://example.com/posts/123 and http://localhost:5173/dev for details'),
+    ]);
 
     act(() => {
       root.render(<MessagesPage peerPubkeyParam={PEER_PUBKEY} />);
@@ -428,9 +430,14 @@ describe('MessagesPage forum post preview cards', () => {
 
     const bubble = container.querySelector('.dm-bubble')!;
     expect(bubble.querySelector('[data-testid="dm-post-preview"]')).toBeNull();
-    const extLink = bubble.querySelector('a.content-link') as HTMLAnchorElement | null;
-    expect(extLink).not.toBeNull();
-    expect(extLink!.getAttribute('href')).toBe('https://example.com/posts/123');
-    expect(extLink!.getAttribute('target')).toBe('_blank');
+    const urlCard = bubble.querySelector('[data-testid="url-preview-card"]') as HTMLAnchorElement | null;
+    expect(urlCard).not.toBeNull();
+    expect(urlCard!.getAttribute('href')).toBe('https://example.com/posts/123');
+    expect(urlCard!.getAttribute('target')).toBe('_blank');
+
+    const localLink = bubble.querySelector('a.content-link') as HTMLAnchorElement | null;
+    expect(localLink).not.toBeNull();
+    expect(localLink!.getAttribute('href')).toBe('http://localhost:5173/dev');
+    expect(localLink!.getAttribute('target')).toBe('_blank');
   });
 });
