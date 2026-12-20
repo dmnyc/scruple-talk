@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   NOSTR_KINDS,
   pubkeyToNpub,
@@ -16,6 +16,7 @@ import { ReactionBar } from '../components/ReactionBar';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
 import { copyToClipboard, formatExactTimestamp, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
+import { buildTopicPostPath, buildTopicPostUrl, type NavigateOptions } from '../lib/routes';
 import { useAuth } from '../state/AuthContext';
 import { useConfig } from '../state/ConfigContext';
 import { useForum } from '../state/ForumContext';
@@ -24,12 +25,15 @@ import { useProfile } from '../state/useProfile';
 
 interface TopicPageProps {
   topicId: string;
-  onNavigate: (path: string) => void;
+  targetPostId?: string;
+  focusTrigger?: number;
+  onNavigate: (path: string, options?: NavigateOptions) => void;
   onOpenAuth: () => void;
 }
 
 interface PostCardProps {
   id: string;
+  topicId: string;
   pubkey: string;
   createdAt: number;
   content: string;
@@ -51,11 +55,23 @@ interface PostCardProps {
   onDelete?: () => Promise<void>;
   onImageClick: (url: string, alt?: string) => void;
   onOpenTopic: (eventId: string) => void;
-  onNavigate: (path: string) => void;
+  onNavigate: (path: string, options?: NavigateOptions) => void;
+}
+
+function getScrollBehavior(): ScrollBehavior {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  ) {
+    return 'auto';
+  }
+  return 'smooth';
 }
 
 const PostCard: React.FC<PostCardProps> = ({
   id,
+  topicId,
   pubkey,
   createdAt,
   content,
@@ -77,6 +93,7 @@ const PostCard: React.FC<PostCardProps> = ({
   const profile = useProfile(pubkey);
   const parentProfile = useProfile(parentRef?.authorPubkey);
   const [copiedNpub, setCopiedNpub] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const displayName = getDisplayName(pubkey, profile);
@@ -90,12 +107,21 @@ const PostCard: React.FC<PostCardProps> = ({
 
   const isOwnPost = Boolean(currentUserPubkey && currentUserPubkey === pubkey);
   const postKind: 11 | 1111 = isOp ? 11 : 1111;
+  const postPath = buildTopicPostPath(topicId, isOp ? undefined : id);
 
   const handleCopyNpub = async () => {
     const ok = await copyToClipboard(npub);
     if (ok) {
       setCopiedNpub(true);
       setTimeout(() => setCopiedNpub(false), 1500);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    const ok = await copyToClipboard(buildTopicPostUrl(topicId, isOp ? undefined : id));
+    if (ok) {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 1500);
     }
   };
 
@@ -168,7 +194,20 @@ const PostCard: React.FC<PostCardProps> = ({
 
         <div className="post-meta-right">
           <time title={formatExactTimestamp(createdAt)}>{formatExactTimestamp(createdAt)}</time>
-          <span style={{ color: 'var(--rust)', fontWeight: 700 }}>#{postIndex}</span>
+          <a
+            href={postPath}
+            className="post-permalink"
+            title={`Direct link to post #${postIndex}`}
+            aria-label={`Direct link to post #${postIndex}`}
+            data-testid={`post-permalink-${postIndex}`}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+              e.preventDefault();
+              onJumpToPost?.(id);
+            }}
+          >
+            #{postIndex}
+          </a>
         </div>
       </div>
 
@@ -190,6 +229,15 @@ const PostCard: React.FC<PostCardProps> = ({
         />
 
         <div className="post-actions">
+          <button
+            type="button"
+            className="btn btn-xs btn-subtle"
+            data-testid={`copy-post-link-${postIndex}`}
+            title={`Copy direct link to post #${postIndex}`}
+            onClick={() => void handleCopyLink()}
+          >
+            {copiedLink ? 'COPIED ✓' : 'LINK'}
+          </button>
           <button
             type="button"
             className="btn btn-xs btn-subtle"
@@ -236,13 +284,20 @@ const PostCard: React.FC<PostCardProps> = ({
   );
 };
 
-export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpenAuth }) => {
+export const TopicPage: React.FC<TopicPageProps> = ({
+  topicId,
+  targetPostId,
+  focusTrigger = 0,
+  onNavigate,
+  onOpenAuth,
+}) => {
   const { config } = useConfig();
   const { pubkey } = useAuth();
   const { isWhitelistedConnected, subscribe } = useRelay();
   const {
     topicsById,
     repliesByTopicId,
+    repliesById,
     reactionsByTargetId,
     createReply,
     toggleReaction,
@@ -250,9 +305,18 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
     ingestEvent,
   } = useForum();
 
-  const [threadLoading, setThreadLoading] = useState(false);
+  // Support bare `/t/<replyId>` links (e.g. from nostr: note/nevent references) by
+  // resolving the reply to its parent topic and targeting that reply.
+  const matchedReply =
+    !targetPostId && !topicsById.has(topicId) ? repliesById.get(topicId) : undefined;
+  const resolvedTopicId = matchedReply ? matchedReply.topicId : topicId;
+  const resolvedTargetPostId = targetPostId ?? (matchedReply ? matchedReply.id : undefined);
+
+  const [threadLoading, setThreadLoading] = useState(true);
+  const [syncedTopicId, setSyncedTopicId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'flat' | 'threaded'>('flat');
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
+  const [dismissedMissingTarget, setDismissedMissingTarget] = useState<string | null>(null);
   const [replyDraft, setReplyDraft] = useState('');
   const [replyTarget, setReplyTarget] = useState<{
     id: string;
@@ -265,30 +329,67 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
   const [lightbox, setLightbox] = useState<{ url: string; alt?: string } | null>(null);
 
   const composerAnchorRef = useRef<HTMLDivElement | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrolledKeyRef = useRef<string | null>(null);
 
-  // Subscribe directly to thread-<topicId> for live topic, replies, reactions, and deletions
+  const highlightPost = useCallback((postId: string, durationMs = 2400) => {
+    if (highlightTimerRef.current) {
+      clearTimeout(highlightTimerRef.current);
+    }
+    setHighlightedId(postId);
+    highlightTimerRef.current = setTimeout(() => {
+      highlightTimerRef.current = null;
+      setHighlightedId((curr) => (curr === postId ? null : curr));
+    }, durationMs);
+  }, []);
+
   useEffect(() => {
-    if (!isWhitelistedConnected || !topicId) return;
+    return () => {
+      if (highlightTimerRef.current) {
+        clearTimeout(highlightTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Canonicalize `/t/<replyId>` to `/t/<topicId>/<replyId>` once the reply resolves
+  useEffect(() => {
+    if (!matchedReply) return;
+    onNavigate(buildTopicPostPath(matchedReply.topicId, matchedReply.id), { replace: true });
+  }, [matchedReply, onNavigate]);
+
+  // Subscribe directly to thread-<resolvedTopicId> for live topic, replies, reactions, and deletions
+  useEffect(() => {
+    if (!isWhitelistedConnected || !resolvedTopicId) {
+      setThreadLoading(false);
+      return;
+    }
     setThreadLoading(true);
+    const activeTopicId = resolvedTopicId;
     const unsub = subscribe(
-      `thread-${topicId.slice(0, 16)}`,
+      `thread-${activeTopicId.slice(0, 16)}`,
       [
-        { ids: [topicId], kinds: [NOSTR_KINDS.FORUM_TOPIC] },
-        { kinds: [NOSTR_KINDS.FORUM_REPLY], '#E': [topicId], limit: 500 },
-        { kinds: [NOSTR_KINDS.REACTION], '#E': [topicId], limit: 500 },
+        { ids: [activeTopicId], kinds: [NOSTR_KINDS.FORUM_TOPIC, NOSTR_KINDS.FORUM_REPLY] },
+        { kinds: [NOSTR_KINDS.FORUM_REPLY], '#E': [activeTopicId], limit: 500 },
+        { kinds: [NOSTR_KINDS.REACTION], '#E': [activeTopicId], limit: 500 },
         { kinds: [NOSTR_KINDS.DELETION], limit: 200 },
       ],
       {
         onEvent: (ev) => ingestEvent(ev),
-        onEose: () => setThreadLoading(false),
-        onClosed: () => setThreadLoading(false),
+        onEose: () => {
+          setSyncedTopicId(activeTopicId);
+          setThreadLoading(false);
+        },
+        onClosed: () => {
+          setSyncedTopicId(activeTopicId);
+          setThreadLoading(false);
+        },
       },
     );
     return () => unsub();
-  }, [isWhitelistedConnected, topicId, subscribe, ingestEvent]);
+  }, [isWhitelistedConnected, resolvedTopicId, subscribe, ingestEvent]);
 
-  const topic: ParsedTopic | undefined = topicsById.get(topicId);
-  const replies: ParsedReply[] = repliesByTopicId.get(topicId) ?? [];
+  const topic: ParsedTopic | undefined = topicsById.get(resolvedTopicId);
+  const replies: ParsedReply[] = repliesByTopicId.get(resolvedTopicId) ?? [];
   const topicAuthorProfile = useProfile(topic?.pubkey);
   const replyTargetProfile = useProfile(replyTarget?.pubkey);
 
@@ -317,17 +418,45 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
     return map;
   }, [topic, replies]);
 
+  const hasResolvedTarget = Boolean(
+    resolvedTargetPostId && postLookup.has(resolvedTargetPostId),
+  );
+
+  // Auto-scroll to and highlight a deeplinked message once it mounts in the DOM
+  useEffect(() => {
+    if (!resolvedTargetPostId) {
+      scrolledKeyRef.current = null;
+      setDismissedMissingTarget(null);
+      return;
+    }
+    if (!hasResolvedTarget) return;
+
+    const targetKey = `${resolvedTopicId}:${resolvedTargetPostId}:${focusTrigger}`;
+    if (scrolledKeyRef.current === targetKey) return;
+
+    const el = document.getElementById(`post-${resolvedTargetPostId}`);
+    if (!el) return;
+
+    scrolledKeyRef.current = targetKey;
+    el.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'center' });
+    highlightPost(resolvedTargetPostId, 3200);
+  }, [resolvedTopicId, resolvedTargetPostId, hasResolvedTarget, focusTrigger, highlightPost]);
+
   const jumpToPost = (postId: string) => {
     const el = document.getElementById(`post-${postId}`);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      setHighlightedId(postId);
-      setTimeout(() => setHighlightedId((curr) => (curr === postId ? null : curr)), 2200);
+      el.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'center' });
+      highlightPost(postId, 2400);
     }
+    const nextTargetId = postId === resolvedTopicId ? undefined : postId;
+    scrolledKeyRef.current = nextTargetId
+      ? `${resolvedTopicId}:${nextTargetId}:${focusTrigger}`
+      : null;
+    onNavigate(buildTopicPostPath(resolvedTopicId, nextTargetId), { replace: true });
   };
 
   const scrollToComposer = () => {
-    composerAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    composerAnchorRef.current?.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'center' });
   };
 
   const handleReplyTo = (target: {
@@ -391,25 +520,26 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
   const childrenByParentId = useMemo(() => {
     const map = new Map<string, ParsedReply[]>();
     for (const r of replies) {
-      const parentKey = r.parentId && postLookup.has(r.parentId) ? r.parentId : topicId;
+      const parentKey = r.parentId && postLookup.has(r.parentId) ? r.parentId : resolvedTopicId;
       const list = map.get(parentKey) ?? [];
       list.push(r);
       map.set(parentKey, list);
     }
     return map;
-  }, [replies, postLookup, topicId]);
+  }, [replies, postLookup, resolvedTopicId]);
 
   const renderReplyNode = (reply: ParsedReply, depth: number): React.ReactNode => {
     const info = postLookup.get(reply.id);
     const postIndex = info?.postIndex ?? 2;
     const parentInfo =
-      reply.parentId && reply.parentId !== topicId ? postLookup.get(reply.parentId) : null;
+      reply.parentId && reply.parentId !== resolvedTopicId ? postLookup.get(reply.parentId) : null;
     const children = viewMode === 'threaded' ? childrenByParentId.get(reply.id) ?? [] : [];
 
     return (
       <div key={reply.id} className={depth > 0 ? 'threaded-branch' : undefined}>
         <PostCard
           id={reply.id}
+          topicId={resolvedTopicId}
           pubkey={reply.pubkey}
           createdAt={reply.createdAt}
           content={reply.content}
@@ -436,7 +566,7 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
               targetId: reply.id,
               targetAuthorPubkey: reply.pubkey,
               targetKind: 1111,
-              topicId,
+              topicId: resolvedTopicId,
               emoji,
               existingReactionEventId: existingId,
             })
@@ -463,11 +593,13 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
     );
   }
 
+  const isThreadSynced = syncedTopicId === resolvedTopicId && !threadLoading;
+
   if (!topic) {
     return (
       <div className="container page-section">
         <div className="panel-elevated" style={{ padding: '2.2rem', textAlign: 'center' }}>
-          {threadLoading ? (
+          {!isThreadSynced ? (
             <span className="mono-label muted">LOADING TOPIC FROM EXCLUSIVE RELAY…</span>
           ) : (
             <>
@@ -487,9 +619,15 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
     );
   }
 
+  const showMissingTargetNotice =
+    isThreadSynced &&
+    Boolean(resolvedTargetPostId) &&
+    !hasResolvedTarget &&
+    dismissedMissingTarget !== resolvedTargetPostId;
+
   const catIndex = category ? String(category.order).padStart(2, '0') : '00';
   const renderedReplies =
-    viewMode === 'threaded' ? childrenByParentId.get(topicId) ?? [] : replies;
+    viewMode === 'threaded' ? childrenByParentId.get(resolvedTopicId) ?? [] : replies;
 
   return (
     <div className="container page-section">
@@ -538,9 +676,29 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
         </ul>
       </header>
 
+      {showMissingTargetNotice && (
+        <div className="deeplink-notice" role="status" data-testid="deeplink-missing-notice">
+          <span>
+            The linked message could not be found in this thread — it may have been deleted or is
+            not available on this relay.
+          </span>
+          <button
+            type="button"
+            className="btn btn-xs btn-subtle"
+            onClick={() => {
+              setDismissedMissingTarget(resolvedTargetPostId ?? null);
+              onNavigate(buildTopicPostPath(resolvedTopicId), { replace: true });
+            }}
+          >
+            DISMISS
+          </button>
+        </div>
+      )}
+
       {/* Original Post (#1) */}
       <PostCard
         id={topic.id}
+        topicId={topic.id}
         pubkey={topic.pubkey}
         createdAt={topic.createdAt}
         content={topic.content}
@@ -549,6 +707,7 @@ export const TopicPage: React.FC<TopicPageProps> = ({ topicId, onNavigate, onOpe
         isHighlighted={highlightedId === topic.id}
         currentUserPubkey={pubkey}
         reactions={reactionsByTargetId.get(topic.id) ?? []}
+        onJumpToPost={jumpToPost}
         onReplyTo={handleReplyTo}
         onQuote={handleQuote}
         onToggleReaction={(emoji, existingId) =>

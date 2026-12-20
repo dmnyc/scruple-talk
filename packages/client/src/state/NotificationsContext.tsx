@@ -15,6 +15,7 @@ import {
   type ParsedTopic,
 } from '@scruple-talk/shared';
 import type { DirectMessage } from '../lib/nip17';
+import { buildTopicPostPath } from '../lib/routes';
 import { useAuth } from './AuthContext';
 import { useForum } from './ForumContext';
 import { useMessages } from './MessagesContext';
@@ -321,7 +322,7 @@ export function buildNotifications({
       read,
       title,
       preview: summarizePreview(reply.content),
-      href: `/t/${reply.topicId}`,
+      href: buildTopicPostPath(reply.topicId, reply.id),
       topicId: reply.topicId,
       replyId: reply.id,
     });

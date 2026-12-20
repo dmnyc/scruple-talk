@@ -18,77 +18,42 @@ import { MessagesProvider } from './state/MessagesContext';
 import { NotificationsProvider } from './state/NotificationsContext';
 import { RelayProvider } from './state/RelayContext';
 import { ThemeProvider } from './state/ThemeContext';
-
-type RouteMatch =
-  | { view: 'index' }
-  | { view: 'latest' }
-  | { view: 'leaderboards' }
-  | { view: 'access' }
-  | { view: 'category'; slug: string }
-  | { view: 'topic'; topicId: string }
-  | { view: 'profile'; pubkeyParam: string }
-  | { view: 'messages'; peerPubkeyParam?: string };
-
-function readCurrentPath(): string {
-  if (typeof window === 'undefined') return '/';
-  if (window.location.hash === '#pay' || window.location.hash === '#/access') {
-    return '/access';
-  }
-  return window.location.pathname || '/';
-}
-
-function matchRoute(path: string): RouteMatch {
-  const clean = path.replace(/\/+$/, '') || '/';
-  if (clean === '/' || clean === '/forums') return { view: 'index' };
-  if (clean === '/latest') return { view: 'latest' };
-  if (clean === '/leaderboards' || clean === '/leaderboard') return { view: 'leaderboards' };
-  if (clean === '/access' || clean === '/pay') return { view: 'access' };
-
-  const catMatch = clean.match(/^\/(?:c|forum)\/([^/]+)$/);
-  if (catMatch) {
-    return { view: 'category', slug: decodeURIComponent(catMatch[1]) };
-  }
-
-  const topicMatch = clean.match(/^\/(?:t|topic)\/([^/]+)$/);
-  if (topicMatch) {
-    return { view: 'topic', topicId: decodeURIComponent(topicMatch[1]) };
-  }
-
-  const profileMatch = clean.match(/^\/(?:u|p|people)\/([^/]+)$/);
-  if (profileMatch) {
-    return { view: 'profile', pubkeyParam: decodeURIComponent(profileMatch[1]) };
-  }
-
-  if (clean === '/messages') {
-    return { view: 'messages' };
-  }
-
-  const dmMatch = clean.match(/^\/messages\/([^/]+)$/);
-  if (dmMatch) {
-    return { view: 'messages', peerPubkeyParam: decodeURIComponent(dmMatch[1]) };
-  }
-
-  return { view: 'index' };
-}
+import { matchRoute, readCurrentLocation, type NavigateOptions } from './lib/routes';
 
 const AppShell: React.FC = () => {
-  const [path, setPath] = useState<string>(() => readCurrentPath());
+  const [path, setPath] = useState<string>(() => readCurrentLocation());
+  const [focusTrigger, setFocusTrigger] = useState(0);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [newTopicCategory, setNewTopicCategory] = useState<string | null>(null);
 
-  const navigate = useCallback((nextPath: string) => {
+  const navigate = useCallback((nextPath: string, options?: NavigateOptions) => {
     const normalized = nextPath.startsWith('/') ? nextPath : `/${nextPath}`;
-    if (typeof window !== 'undefined' && window.location.pathname !== normalized) {
-      window.history.pushState(null, '', normalized);
+    if (typeof window !== 'undefined') {
+      const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+      if (current !== normalized) {
+        if (options?.replace) {
+          window.history.replaceState(null, '', normalized);
+        } else {
+          window.history.pushState(null, '', normalized);
+        }
+      }
     }
     setPath(normalized);
-    if (typeof window !== 'undefined') {
+    if (!options?.replace) {
+      setFocusTrigger((tick) => tick + 1);
+    }
+    const nextRoute = matchRoute(normalized);
+    const hasPostTarget = nextRoute.view === 'topic' && Boolean(nextRoute.targetPostId);
+    if (typeof window !== 'undefined' && !hasPostTarget && !options?.replace) {
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
   }, []);
 
   useEffect(() => {
-    const onPop = () => setPath(readCurrentPath());
+    const onPop = () => {
+      setPath(readCurrentLocation());
+      setFocusTrigger((tick) => tick + 1);
+    };
     window.addEventListener('popstate', onPop);
     window.addEventListener('hashchange', onPop);
     return () => {
@@ -98,11 +63,12 @@ const AppShell: React.FC = () => {
   }, []);
 
   const route = matchRoute(path);
+  const headerPath = path.split(/[?#]/)[0] || '/';
 
   return (
     <div className="app-shell">
       <Header
-        currentPath={path}
+        currentPath={headerPath}
         onNavigate={navigate}
         onOpenAuth={() => setAuthModalOpen(true)}
       />
@@ -142,6 +108,8 @@ const AppShell: React.FC = () => {
         {route.view === 'topic' && (
           <TopicPage
             topicId={route.topicId}
+            targetPostId={route.targetPostId}
+            focusTrigger={focusTrigger}
             onNavigate={navigate}
             onOpenAuth={() => setAuthModalOpen(true)}
           />
