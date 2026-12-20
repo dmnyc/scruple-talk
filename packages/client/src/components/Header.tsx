@@ -4,6 +4,7 @@ import { copyToClipboard } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { useAuth } from '../state/AuthContext';
 import { useMessages } from '../state/MessagesContext';
+import { usePreferences } from '../state/PreferencesContext';
 import { useRelay } from '../state/RelayContext';
 import { THEME_INFO, useTheme } from '../state/ThemeContext';
 import { useProfile } from '../state/useProfile';
@@ -16,13 +17,20 @@ interface HeaderProps {
   currentPath: string;
   onNavigate: (path: string) => void;
   onOpenAuth: () => void;
+  onOpenPreferences?: () => void;
 }
 
-export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenAuth }) => {
+export const Header: React.FC<HeaderProps> = ({
+  currentPath,
+  onNavigate,
+  onOpenAuth,
+  onOpenPreferences,
+}) => {
   const { pubkey, npub, mode, disconnect } = useAuth();
   const { connectionState, isWhitelistedConnected, isRestricted, reconnect } = useRelay();
   const { totalUnreadDms } = useMessages();
   const { nextTheme, cycleTheme } = useTheme();
+  const { fontSizeOption } = usePreferences();
   const profile = useProfile(pubkey);
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -52,6 +60,12 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
     e.preventDefault();
     setMobileOpen(false);
     onNavigate(path);
+  };
+
+  const handleOpenPrefs = () => {
+    setDropdownOpen(false);
+    setMobileOpen(false);
+    onOpenPreferences?.();
   };
 
   const handleCopyNpub = async () => {
@@ -201,6 +215,15 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
                   <button
                     type="button"
                     className="profile-dropdown-item"
+                    data-testid="dropdown-prefs-open"
+                    onClick={handleOpenPrefs}
+                  >
+                    <span>PREFERENCES · TEXT SIZE</span>
+                    <span>Aa {fontSizeOption.percent}%</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-dropdown-item"
                     data-testid="dropdown-theme-toggle"
                     onClick={(e) => cycleTheme(e.currentTarget)}
                   >
@@ -323,6 +346,15 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
                   <button
                     type="button"
                     className="profile-dropdown-item"
+                    data-testid="dropdown-prefs-open"
+                    onClick={handleOpenPrefs}
+                  >
+                    <span>PREFERENCES · TEXT SIZE</span>
+                    <span>Aa {fontSizeOption.percent}%</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="profile-dropdown-item"
                     data-testid="dropdown-theme-toggle"
                     onClick={(e) => cycleTheme(e.currentTarget)}
                   >
@@ -360,6 +392,21 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
               <span />
             </span>
           </button>
+
+          <div className="theme-control">
+            <button
+              type="button"
+              className="prefs-toggle-btn"
+              data-testid="prefs-toggle"
+              aria-label={`Display preferences (Text size ${fontSizeOption.percent}%)`}
+              onClick={handleOpenPrefs}
+            >
+              Aa
+            </button>
+            <span className="theme-toggle-tip" aria-hidden="true">
+              Preferences · {fontSizeOption.percent}%
+            </span>
+          </div>
 
           <ThemeToggle />
         </div>
@@ -407,19 +454,29 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate, onOpenA
               <span className="label">Admission &amp; Whitelist</span>
             </a>
           </div>
-          {pubkey && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-subtle btn-sm"
               style={{ width: '100%' }}
-              onClick={() => {
-                setMobileOpen(false);
-                void disconnect();
-              }}
+              onClick={handleOpenPrefs}
             >
-              SIGN OUT / SWITCH IDENTITY
+              PREFERENCES · TEXT SIZE ({fontSizeOption.percent}%)
             </button>
-          )}
+            {pubkey && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                style={{ width: '100%' }}
+                onClick={() => {
+                  setMobileOpen(false);
+                  void disconnect();
+                }}
+              >
+                SIGN OUT / SWITCH IDENTITY
+              </button>
+            )}
+          </div>
         </div>
       )}
     </header>

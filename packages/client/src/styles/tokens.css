@@ -4,13 +4,13 @@
 [data-theme='light'] {
   color-scheme: light;
 
-  /* Light palette */
+  /* Light palette (WCAG AAA body ink, WCAG AA+ muted & accents on all surfaces) */
   --paper: #f3efe4;
   --paper-hi: #faf7ef;
   --paper-lo: #e9e2d1;
   --ink: #17140d;
-  --ink-2: #3d392c;
-  --muted: #6f6959;
+  --ink-2: #2b271e;
+  --muted: #5c5647;
   --line: rgba(23, 20, 13, 0.16);
   --line-strong: rgba(23, 20, 13, 0.42);
 
@@ -21,14 +21,14 @@
   --rust-badge: rgba(168, 58, 30, 0.12);
   --rust-line: rgba(168, 58, 30, 0.35);
 
-  --olive: #59613f;
-  --olive-soft: rgba(89, 97, 63, 0.11);
-  --olive-line: rgba(89, 97, 63, 0.38);
+  --olive: #4a5434;
+  --olive-soft: rgba(74, 84, 52, 0.11);
+  --olive-line: rgba(74, 84, 52, 0.38);
 
-  --gold: #a8863a;
+  --gold: #7d5e19;
   --gold-dark-bg: #d49b4b;
-  --gold-soft: rgba(168, 134, 58, 0.14);
-  --gold-line: rgba(168, 134, 58, 0.42);
+  --gold-soft: rgba(125, 94, 25, 0.14);
+  --gold-line: rgba(125, 94, 25, 0.42);
 
   --sage: #78a47b;
   --wordmark-ink: #1e2a21;
@@ -44,7 +44,7 @@
   --badge-neutral-bg: rgba(23, 20, 13, 0.05);
   --code-inline-bg: rgba(23, 20, 13, 0.07);
   --dark-line: rgba(243, 239, 228, 0.22);
-  --dark-muted: rgba(243, 239, 228, 0.58);
+  --dark-muted: rgba(243, 239, 228, 0.72);
 
   --btn-bg: #17140d;
   --btn-fg: #faf7ef;
@@ -70,7 +70,7 @@
   --footer-border: #17140d;
   --footer-title: #faf7ef;
   --footer-fg: #e9e2d1;
-  --footer-muted: rgba(243, 239, 228, 0.58);
+  --footer-muted: rgba(243, 239, 228, 0.72);
 
   --overlay-bg: rgba(23, 20, 13, 0.58);
   --modal-border: #17140d;
@@ -85,11 +85,14 @@
   --shadow-panel: 10px 10px 0 rgba(23, 20, 13, 0.06);
   --shadow-dark: 10px 10px 0 rgba(23, 20, 13, 0.1);
 
-  /* Typography — zero sans-serif fonts */
+  /* Typography — Instrument Serif titles, Atkinson Hyperlegible Next reading copy, JetBrains Mono ledger metadata */
   --display: 'Instrument Serif', 'Newsreader Variable', 'Newsreader', Georgia, serif;
+  --body-accessible: 'Atkinson Hyperlegible Next Variable', 'Atkinson Hyperlegible Next', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --serif: 'Newsreader Variable', 'Newsreader', 'Noto Serif Display Variable', Georgia, 'Times New Roman', serif;
+  --body: var(--body-accessible);
   --mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
   --glyph: 'Noto Serif Display Variable', 'Noto Serif Display', 'Newsreader Variable', Georgia, serif;
+  --reading-scale: 1;
 
   /* Layout */
   --gutter: clamp(1.15rem, 4vw, 4.5rem);
@@ -97,38 +100,62 @@
   --header-h: 72px;
 }
 
+[data-font-size='sm'] {
+  --reading-scale: 0.9;
+}
+
+[data-font-size='md'] {
+  --reading-scale: 1;
+}
+
+[data-font-size='lg'] {
+  --reading-scale: 1.15;
+}
+
+[data-font-size='xl'] {
+  --reading-scale: 1.3;
+}
+
+[data-font-size='xxl'] {
+  --reading-scale: 1.45;
+}
+
+[data-body-font='serif'] {
+  --body: var(--serif);
+}
+
 [data-theme='dark'] {
   color-scheme: dark;
 
-  /* Dark palette (aligned with Mill's blackout palette, keeping bright brand wordmark) */
+  /* Dark palette (WCAG AAA body ink, WCAG AA+ muted & accents on warm blackout surfaces) */
   --paper: #050404;
   --paper-hi: #0e0c0b;
   --paper-lo: #0a0908;
-  --ink: #a59d8b;
-  --ink-2: #938b7a;
-  --muted: #857d6c;
-  --line: rgba(216, 209, 196, 0.07);
-  --line-strong: rgba(216, 209, 196, 0.14);
+  --ink: #dcd5c7;
+  --ink-2: #c8c0b0;
+  --muted: #9e9686;
+  --line: rgba(216, 209, 196, 0.09);
+  --line-strong: rgba(216, 209, 196, 0.18);
 
   /* Brand & semantic accents */
-  --rust: #c4806a;
-  --rust-deep: #d19480;
-  --rust-soft: rgba(196, 128, 106, 0.1);
-  --rust-badge: rgba(196, 128, 106, 0.16);
-  --rust-line: rgba(196, 128, 106, 0.3);
+  --rust: #d88d76;
+  --rust-deep: #e3a591;
+  --rust-soft: rgba(216, 141, 118, 0.1);
+  --rust-badge: rgba(216, 141, 118, 0.16);
+  --rust-line: rgba(216, 141, 118, 0.34);
 
-  --olive: #7f9a88;
-  --olive-soft: rgba(127, 154, 136, 0.1);
-  --olive-line: rgba(127, 154, 136, 0.28);
+  --olive: #8fb09a;
+  --olive-soft: rgba(143, 176, 154, 0.1);
+  --olive-line: rgba(143, 176, 154, 0.3);
 
-  --gold: #a98f6f;
-  --gold-dark-bg: #b9b19f;
-  --gold-soft: rgba(169, 143, 111, 0.1);
-  --gold-line: rgba(169, 143, 111, 0.28);
+  --gold: #c4a97d;
+  --gold-dark-bg: #d1ba92;
+  --gold-soft: rgba(196, 169, 125, 0.1);
+  --gold-line: rgba(196, 169, 125, 0.3);
 
-  --sage: #7f9a88;
+  --sage: #8fb09a;
   --wordmark-ink: #f3efe4;
-  --brand-sub-ink: #d8764f;
+  --brand-sub-ink: #e08a69;
 
   /* Surfaces, controls & chrome */
   --header-bg: rgba(5, 4, 4, 0.88);
@@ -137,39 +164,39 @@
   --surface-hover-tint: rgba(216, 209, 196, 0.045);
   --surface-hover: #131110;
   --input-bg: #030303;
-  --badge-neutral-bg: rgba(197, 189, 175, 0.08);
-  --code-inline-bg: rgba(197, 189, 175, 0.08);
-  --dark-line: rgba(216, 209, 196, 0.09);
-  --dark-muted: #857d6c;
+  --badge-neutral-bg: rgba(197, 189, 175, 0.09);
+  --code-inline-bg: rgba(197, 189, 175, 0.1);
+  --dark-line: rgba(216, 209, 196, 0.1);
+  --dark-muted: #9e9686;
 
-  --btn-bg: #aaa294;
+  --btn-bg: #c8c0b0;
   --btn-fg: #12100e;
-  --btn-hover-bg: #b9b19f;
+  --btn-hover-bg: #dcd5c7;
   --btn-hover-fg: #12100e;
-  --btn-ghost-border: rgba(216, 209, 196, 0.18);
+  --btn-ghost-border: rgba(216, 209, 196, 0.24);
   --on-accent: #12100e;
 
-  --selection-bg: rgba(197, 189, 175, 0.3);
-  --selection-fg: #d2cabb;
+  --selection-bg: rgba(216, 141, 118, 0.32);
+  --selection-fg: #f3efe4;
 
   --table-head-bg: #131110;
-  --table-head-fg: #938b7a;
-  --table-head-border: rgba(216, 209, 196, 0.09);
+  --table-head-fg: #c8c0b0;
+  --table-head-border: rgba(216, 209, 196, 0.1);
 
   --code-block-bg: #030303;
-  --code-block-fg: #a59d8b;
-  --code-block-border: rgba(216, 209, 196, 0.09);
+  --code-block-fg: #dcd5c7;
+  --code-block-border: rgba(216, 209, 196, 0.1);
   --code-block-chrome-bg: rgba(216, 209, 196, 0.025);
-  --code-dot-bg: rgba(216, 209, 196, 0.16);
+  --code-dot-bg: rgba(216, 209, 196, 0.18);
 
   --footer-bg: #0a0908;
-  --footer-border: rgba(216, 209, 196, 0.07);
+  --footer-border: rgba(216, 209, 196, 0.08);
   --footer-title: #f3efe4;
-  --footer-fg: #938b7a;
-  --footer-muted: #857d6c;
+  --footer-fg: #c8c0b0;
+  --footer-muted: #9e9686;
 
   --overlay-bg: rgba(0, 0, 0, 0.78);
-  --modal-border: rgba(216, 209, 196, 0.14);
+  --modal-border: rgba(216, 209, 196, 0.16);
   --media-bg: #030303;
   --qr-paper: #faf7ef;
 
