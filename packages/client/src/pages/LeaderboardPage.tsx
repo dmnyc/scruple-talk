@@ -3,6 +3,7 @@ import { truncateNpub } from '@scruple-talk/shared';
 import { Avatar } from '../components/Avatar';
 import { ProfileLink, profilePath } from '../components/AuthorName';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
+import { ChainIcon } from '../components/TraderBadge';
 import { fetchLeaderboard } from '../lib/analytics-client';
 import { formatCount, formatExactTimestamp } from '../lib/format';
 import {
@@ -12,8 +13,10 @@ import {
   type LeaderboardSort,
 } from '../lib/leaderboard';
 import { getDisplayName } from '../lib/profile-pool';
+import type { TraderStats } from '../lib/trade-reputation';
 import { useAuth } from '../state/AuthContext';
 import { useRelay } from '../state/RelayContext';
+import { useOptionalTrade } from '../state/TradeContext';
 import { useHydrateProfiles, useProfile } from '../state/useProfile';
 
 interface LeaderboardPageProps {
@@ -213,12 +216,172 @@ const LeaderboardMobileCard: React.FC<{
   );
 };
 
+const TraderLeaderboardRow: React.FC<{
+  entry: TraderStats;
+  rank: number;
+  onNavigate: (path: string) => void;
+}> = ({ entry, rank, onNavigate }) => {
+  const profile = useProfile(entry.pubkey);
+  const displayName = getDisplayName(entry.pubkey, profile);
+  const rankLabel = String(rank).padStart(2, '0');
+  const isTopThree = rank <= 3;
+  const ratedTotal = entry.positiveCount + entry.neutralCount + entry.negativeCount;
+
+  return (
+    <tr
+      className="topic-row lb-row"
+      data-testid="trader-leaderboard-row"
+      data-pubkey={entry.pubkey}
+      data-rank={rank}
+      onClick={() => onNavigate(profilePath(entry.pubkey))}
+    >
+      <td className={`mono tabular lb-rank ${isTopThree ? 'lb-rank-top' : ''}`}>
+        {rankLabel}
+      </td>
+      <td>
+        <div className="topic-author-cell">
+          <ProfileLink
+            pubkey={entry.pubkey}
+            onNavigate={onNavigate}
+            className="avatar-link"
+            title={`View ${displayName}'s profile`}
+          >
+            <Avatar pubkey={entry.pubkey} profile={profile} size={28} />
+          </ProfileLink>
+          <div className="lb-member-meta">
+            <div className="author-name">
+              <ProfileLink
+                pubkey={entry.pubkey}
+                onNavigate={onNavigate}
+                className="author-link lb-member-name"
+                title={`View ${displayName}'s profile`}
+              >
+                {displayName}
+              </ProfileLink>
+            </div>
+            <div className="author-sub">
+              {profile?.nip05 ? (
+                <span style={{ color: 'var(--olive)' }}>✓ {profile.nip05}</span>
+              ) : (
+                <span>{truncateNpub(entry.pubkey, 10, 6)}</span>
+              )}
+            </div>
+          </div>
+        </div>
+      </td>
+      <td className="num lb-cell-active">
+        <div className="mono tabular lb-stat-primary">{formatCount(entry.verifiedTradesCount)}</div>
+        <div className="mono tabular lb-stat-sub">MUTUAL RECEIPTS</div>
+      </td>
+      <td className="num">
+        <div
+          className={`mono tabular lb-stat-primary ${
+            entry.chainVerifiedCount === 0 ? 'muted' : ''
+          }`}
+        >
+          {formatCount(entry.chainVerifiedCount)}
+        </div>
+        <div className="mono tabular lb-stat-sub">CHAIN-VERIFIED</div>
+      </td>
+      <td className="num">
+        <div
+          className={`mono tabular lb-stat-primary ${
+            entry.positivePercent === null ? 'muted' : ''
+          }`}
+          style={entry.positivePercent !== null ? { color: 'var(--olive)' } : undefined}
+        >
+          {entry.positivePercent !== null ? `${entry.positivePercent}%` : '—'}
+        </div>
+        <div className="mono tabular lb-stat-sub">
+          {ratedTotal > 0 ? `${formatCount(ratedTotal)} REVIEWS` : 'NO REVIEWS'}
+        </div>
+      </td>
+      <td className="num">
+        <div
+          className={`mono tabular lb-stat-primary ${
+            entry.openDisputesCount === 0 ? 'muted' : ''
+          }`}
+          style={entry.openDisputesCount > 0 ? { color: 'var(--rust)' } : undefined}
+        >
+          {formatCount(entry.openDisputesCount)}
+        </div>
+        <div className="mono tabular lb-stat-sub">DISPUTES</div>
+      </td>
+    </tr>
+  );
+};
+
+const TraderLeaderboardMobileCard: React.FC<{
+  entry: TraderStats;
+  rank: number;
+  onNavigate: (path: string) => void;
+}> = ({ entry, rank, onNavigate }) => {
+  const profile = useProfile(entry.pubkey);
+  const displayName = getDisplayName(entry.pubkey, profile);
+  const rankLabel = String(rank).padStart(2, '0');
+  const isTopThree = rank <= 3;
+
+  return (
+    <div
+      className="mobile-row-card lb-mobile-card"
+      data-testid="trader-leaderboard-mobile-card"
+      data-pubkey={entry.pubkey}
+      style={{ cursor: 'pointer' }}
+      onClick={() => onNavigate(profilePath(entry.pubkey))}
+    >
+      <div className="lb-mobile-head">
+        <span className={`mono tabular lb-rank ${isTopThree ? 'lb-rank-top' : ''}`}>
+          {rankLabel}
+        </span>
+        <ProfileLink
+          pubkey={entry.pubkey}
+          onNavigate={onNavigate}
+          className="avatar-link"
+          title={`View ${displayName}'s profile`}
+        >
+          <Avatar pubkey={entry.pubkey} profile={profile} size={28} />
+        </ProfileLink>
+        <div className="lb-member-meta">
+          <div className="author-name">
+            <ProfileLink
+              pubkey={entry.pubkey}
+              onNavigate={onNavigate}
+              className="author-link lb-member-name"
+              title={`View ${displayName}'s profile`}
+            >
+              {displayName}
+            </ProfileLink>
+          </div>
+        </div>
+      </div>
+      <div className="mobile-row-stats">
+        <span>{formatCount(entry.verifiedTradesCount)} VERIFIED TRADES</span>
+        <span>·</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+          <ChainIcon size={11} /> {formatCount(entry.chainVerifiedCount)} CHAIN
+        </span>
+        <span>·</span>
+        <span>{entry.positivePercent !== null ? `${entry.positivePercent}% POS` : 'NO RATING'}</span>
+        {entry.openDisputesCount > 0 && (
+          <>
+            <span>·</span>
+            <span style={{ color: 'var(--rust)' }}>
+              {formatCount(entry.openDisputesCount)} DISPUTES
+            </span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ onNavigate, onOpenAuth }) => {
   const { signer, pubkey } = useAuth();
   const { isWhitelistedConnected } = useRelay();
+  const trade = useOptionalTrade();
   const isMobile = useIsMobileViewport();
 
-  const [sortBy, setSortBy] = useState<LeaderboardSort>('og');
+  const [sortBy, setSortBy] = useState<LeaderboardSort | 'traders'>('og');
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -258,11 +421,17 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ onNavigate, on
   }, [isWhitelistedConnected, pubkey, signer, reloadSeq]);
 
   const sortedEntries = useMemo(
-    () => sortLeaderboardEntries(entries, sortBy),
+    () => (sortBy === 'traders' ? [] : sortLeaderboardEntries(entries, sortBy)),
     [entries, sortBy],
   );
 
-  const memberPubkeys = useMemo(() => entries.map((e) => e.pubkey), [entries]);
+  const traderEntries = useMemo(() => trade?.traderLeaderboard ?? [], [trade]);
+
+  const memberPubkeys = useMemo(() => {
+    const set = new Set<string>(entries.map((e) => e.pubkey));
+    for (const t of traderEntries) set.add(t.pubkey);
+    return Array.from(set);
+  }, [entries, traderEntries]);
   useHydrateProfiles(memberPubkeys);
 
   if (!isWhitelistedConnected) {
@@ -334,14 +503,86 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ onNavigate, on
             >
               MOST REACTIONS
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={sortBy === 'traders'}
+              className={`seg-tab ${sortBy === 'traders' ? 'active' : ''}`}
+              data-testid="leaderboard-sort-traders"
+              onClick={() => setSortBy('traders')}
+            >
+              TRADERS
+            </button>
           </div>
 
           <span className="mono-label lb-count-meta">
-            {formatCount(sortedEntries.length)}{' '}
-            {sortedEntries.length === 1 ? 'RANKED MEMBER' : 'RANKED MEMBERS'}
+            {sortBy === 'traders'
+              ? `${formatCount(traderEntries.length)} ${
+                  traderEntries.length === 1 ? 'RANKED TRADER' : 'RANKED TRADERS'
+                }`
+              : `${formatCount(sortedEntries.length)} ${
+                  sortedEntries.length === 1 ? 'RANKED MEMBER' : 'RANKED MEMBERS'
+                }`}
           </span>
         </div>
 
+        {sortBy === 'traders' ? (
+          traderEntries.length === 0 ? (
+            <div style={{ padding: '2.75rem 1.5rem', textAlign: 'center' }}>
+              <p style={{ fontSize: '1.05rem', color: 'var(--ink-2)', marginBottom: '1rem' }}>
+                No mutually verified P2P trades recorded on the ledger yet.
+              </p>
+              <button type="button" className="btn btn-sm" onClick={() => onNavigate('/trade')}>
+                OPEN P2P ORDERBOOK →
+              </button>
+            </div>
+          ) : !isMobile ? (
+            <div className="desktop-table-wrap">
+              <table className="ledger-table lb-table" data-testid="trader-leaderboard-table">
+                <thead>
+                  <tr>
+                    <th style={{ width: '8%' }}>#</th>
+                    <th style={{ width: '36%' }}>TRADER</th>
+                    <th className="num" style={{ width: '16%' }}>
+                      VERIFIED TRADES ▼
+                    </th>
+                    <th className="num" style={{ width: '14%' }}>
+                      CHAIN-VERIFIED
+                    </th>
+                    <th className="num" style={{ width: '14%' }}>
+                      POSITIVE
+                    </th>
+                    <th className="num" style={{ width: '12%' }}>
+                      DISPUTES
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {traderEntries.map((entry, idx) => (
+                    <TraderLeaderboardRow
+                      key={entry.pubkey}
+                      entry={entry}
+                      rank={idx + 1}
+                      onNavigate={onNavigate}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="cat-mobile-list">
+              {traderEntries.map((entry, idx) => (
+                <TraderLeaderboardMobileCard
+                  key={entry.pubkey}
+                  entry={entry}
+                  rank={idx + 1}
+                  onNavigate={onNavigate}
+                />
+              ))}
+            </div>
+          )
+        ) : (
+          <>
         {error && (
           <div
             className="callout"
@@ -453,6 +694,8 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({ onNavigate, on
               />
             ))}
           </div>
+        )}
+          </>
         )}
       </div>
     </div>

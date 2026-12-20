@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Avatar } from '../components/Avatar';
 import { AuthorName, ProfileLink } from '../components/AuthorName';
 import { RelayAccessDeclined } from '../components/RelayAccessDeclined';
+import { TradeSummaryBanner } from '../components/TradeSummaryBanner';
 import { formatCount, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { useConfig } from '../state/ConfigContext';
@@ -199,7 +200,11 @@ export const CategoryPage: React.FC<CategoryPageProps> = ({
           onNavigate={onNavigate}
         />
       ) : (
-        <div className="panel-elevated">
+        <>
+          {category.slug === 'p2p-trading' && (
+            <TradeSummaryBanner onNavigate={onNavigate} />
+          )}
+          <div className="panel-elevated">
           <div className="toolbar-bar">
             <div className="seg-tabs" role="tablist">
               <button
@@ -326,7 +331,8 @@ export const CategoryPage: React.FC<CategoryPageProps> = ({
               </div>
             </>
           )}
-        </div>
+          </div>
+        </>
       )}
     </div>
   );

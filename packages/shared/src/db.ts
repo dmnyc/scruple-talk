@@ -117,6 +117,13 @@ CREATE TABLE IF NOT EXISTS ecash_payments (
 CREATE INDEX IF NOT EXISTS idx_ecash_payments_pubkey
   ON ecash_payments(pubkey, received_at DESC);
 
+CREATE TABLE IF NOT EXISTS trade_attestations (
+  trade_id      TEXT PRIMARY KEY,
+  txid_hash     TEXT NOT NULL UNIQUE,
+  confirmations INTEGER NOT NULL DEFAULT 0,
+  verified_at   INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS server_kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL

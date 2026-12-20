@@ -9,6 +9,23 @@ import type { NostrSigner } from './signer';
 
 export const NIP59_MAX_PAST_DRIFT_SECONDS = 2 * 24 * 60 * 60; // 2 days
 
+/**
+ * Thrown by `unwrapNip17GiftWrap` when a valid NIP-59 gift wrap contains an
+ * inner rumor of a non-DM kind (for example, `kind: 1410` private trade steps).
+ * Allows DM inboxes to cleanly ignore non-DM wraps without surfacing a decrypt error.
+ */
+export class NonDmRumorKindError extends Error {
+  readonly rumorKind: unknown;
+
+  constructor(rumorKind: unknown) {
+    super(
+      `Unexpected rumor kind ${String(rumorKind)}; expected ${NOSTR_KINDS.PRIVATE_DM}.`,
+    );
+    this.name = 'NonDmRumorKindError';
+    this.rumorKind = rumorKind;
+  }
+}
+
 export interface DirectMessage {
   id: string;
   wrapId: string;
@@ -258,9 +275,7 @@ export async function unwrapNip17GiftWrap(
 
   const rawRumor = parsedRumor as Record<string, unknown>;
   if (rawRumor.kind !== NOSTR_KINDS.PRIVATE_DM) {
-    throw new Error(
-      `Unexpected rumor kind ${String(rawRumor.kind)}; expected ${NOSTR_KINDS.PRIVATE_DM}.`,
-    );
+    throw new NonDmRumorKindError(rawRumor.kind);
   }
   if (
     typeof rawRumor.content !== 'string' ||

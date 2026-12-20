@@ -10,6 +10,8 @@ import {
   type ForumCategory,
   type HttpHandler,
   type SimulatePaymentRequest,
+  type SimulateTradeTxRequest,
+  type TradeAttestRequest,
 } from '@scruple-talk/shared';
 import { PaymentError, type PaymentService } from './service.js';
 
@@ -155,6 +157,7 @@ export function createPaymentRouter(options: PaymentRouterOptions): HttpHandler 
     options.invoiceRateLimit?.maxRequests ?? DEFAULT_RATE_LIMIT_MAX,
     options.invoiceRateLimit?.windowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS,
   );
+  const tradeAttestRateLimiter = new IpRateLimiter(60, 60_000);
 
   // Strictly require mock backend capability in addition to flag
   const devSimulateEnabled =
@@ -182,12 +185,13 @@ export function createPaymentRouter(options: PaymentRouterOptions): HttpHandler 
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
     const rawUrl = req.url ?? '/';
-    let pathname: string;
+    let parsedUrl: URL;
     try {
-      pathname = new URL(rawUrl, 'http://localhost').pathname;
+      parsedUrl = new URL(rawUrl, 'http://localhost');
     } catch {
       return false;
     }
+    const pathname = parsedUrl.pathname;
 
     if (!pathname.startsWith('/api/')) {
       return false;
@@ -345,6 +349,162 @@ export function createPaymentRouter(options: PaymentRouterOptions): HttpHandler 
           token: payload.token,
         });
         sendJson(res, 200, status, corsOrigin);
+        return true;
+      }
+
+      // GET /api/trade/verify-tx/:txid
+      if (pathname.startsWith('/api/trade/verify-tx/')) {
+        const segment = pathname.slice('/api/trade/verify-tx/'.length);
+        if (!segment || segment.includes('/')) {
+          sendError(res, 404, 'not_found', 'API route not found.', corsOrigin);
+          return true;
+        }
+        if (method !== 'GET') {
+          sendError(
+            res,
+            405,
+            'method_not_allowed',
+            'Expected GET /api/trade/verify-tx/:txid.',
+            corsOrigin,
+          );
+          return true;
+        }
+
+        let decodedTxid: string;
+        try {
+          decodedTxid = decodeURIComponent(segment);
+        } catch {
+          sendError(res, 400, 'invalid_txid', 'Malformed txid path parameter.', corsOrigin);
+          return true;
+        }
+
+        const addressParam = parsedUrl.searchParams.get('address') ?? undefined;
+        const minGrainsParam = parsedUrl.searchParams.get('minGrains');
+        let minGrains: number | undefined;
+        if (minGrainsParam !== null && minGrainsParam.trim() !== '') {
+          if (!/^\d+$/.test(minGrainsParam.trim())) {
+            sendError(
+              res,
+              400,
+              'invalid_input',
+              'minGrains query parameter must be a positive integer.',
+              corsOrigin,
+            );
+            return true;
+          }
+          minGrains = Number(minGrainsParam.trim());
+        }
+
+        const result = await service.verifyTradeTx({
+          txid: decodedTxid,
+          address: addressParam,
+          minGrains,
+        });
+        sendJson(res, 200, result, corsOrigin);
+        return true;
+      }
+
+      // POST /api/trade/attest-tx
+      if (pathname === '/api/trade/attest-tx') {
+        if (method !== 'POST') {
+          sendError(
+            res,
+            405,
+            'method_not_allowed',
+            'Expected POST /api/trade/attest-tx.',
+            corsOrigin,
+          );
+          return true;
+        }
+        const ip = getClientIp(req);
+        if (!tradeAttestRateLimiter.allow(ip)) {
+          sendError(
+            res,
+            429,
+            'rate_limited',
+            'Too many trade attestation requests. Please wait a minute and try again.',
+            corsOrigin,
+          );
+          return true;
+        }
+
+        const body = await readJsonBody(req, maxBodyBytes);
+        if (!body || typeof body !== 'object') {
+          sendError(res, 400, 'invalid_input', 'Request body must be a JSON object.', corsOrigin);
+          return true;
+        }
+        const payload = body as Partial<TradeAttestRequest>;
+        const result = await service.attestTradeTx({
+          tradeId: payload.tradeId as string,
+          txid: payload.txid as string,
+          recipientAddress: payload.recipientAddress,
+          minGrains: payload.minGrains,
+        });
+        sendJson(res, 200, result, corsOrigin);
+        return true;
+      }
+
+      // GET /api/trade/attestations?tradeIds=id1,id2,...
+      if (pathname === '/api/trade/attestations') {
+        if (method !== 'GET') {
+          sendError(
+            res,
+            405,
+            'method_not_allowed',
+            'Expected GET /api/trade/attestations.',
+            corsOrigin,
+          );
+          return true;
+        }
+        const rawIds = parsedUrl.searchParams.get('tradeIds') ?? '';
+        const tradeIds = rawIds
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0);
+        const result = service.getTradeAttestations(tradeIds);
+        sendJson(res, 200, result, corsOrigin);
+        return true;
+      }
+
+      // POST /api/dev/simulate-trade-tx
+      if (pathname === '/api/dev/simulate-trade-tx') {
+        if (method !== 'POST') {
+          sendError(
+            res,
+            405,
+            'method_not_allowed',
+            'Expected POST /api/dev/simulate-trade-tx.',
+            corsOrigin,
+          );
+          return true;
+        }
+
+        if (!devSimulateEnabled) {
+          sendError(
+            res,
+            403,
+            'forbidden',
+            'Dev trade transaction simulator is disabled outside mock development mode.',
+            corsOrigin,
+          );
+          return true;
+        }
+
+        const body = await readJsonBody(req, maxBodyBytes);
+        if (!body || typeof body !== 'object') {
+          sendError(res, 400, 'invalid_input', 'Request body must be a JSON object.', corsOrigin);
+          return true;
+        }
+
+        const payload = body as Partial<SimulateTradeTxRequest>;
+        const result = await service.simulateTradeTx({
+          address: payload.address as string,
+          grains: payload.grains as number,
+          confirmations: payload.confirmations,
+          txid: payload.txid,
+          doubleSpendDetected: payload.doubleSpendDetected,
+        });
+        sendJson(res, 200, result, corsOrigin);
         return true;
       }
 
