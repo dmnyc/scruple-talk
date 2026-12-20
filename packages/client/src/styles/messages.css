@@ -546,10 +546,14 @@
 
 /* Composer */
 .dm-composer {
-  padding: 0.85rem 1.15rem;
+  padding: 0.85rem 1.15rem 0.78rem;
   border-top: 1px solid var(--line-strong);
   background: var(--paper-hi);
   flex-shrink: 0;
+}
+
+.dm-composer-label {
+  margin-bottom: 0.42rem;
 }
 
 .dm-composer-error {
@@ -560,81 +564,121 @@
 
 .dm-composer-row {
   display: flex;
-  align-items: stretch;
-  gap: 0.6rem;
+  align-items: flex-end;
+  gap: 0.55rem;
+}
+
+.dm-composer-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  border: 1px solid var(--line-strong);
+  background: var(--input-bg);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.dm-composer-field:focus-within {
+  border-color: var(--rust);
+  box-shadow: inset 0 0 0 1px var(--rust);
 }
 
 .dm-composer-textarea {
-  min-height: 54px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 46px;
   max-height: 160px;
-  padding: 0.55rem 0.75rem;
+  border: none;
+  background: transparent;
+  padding: 0.65rem 0.45rem 0.65rem 0.8rem;
   font-family: var(--body);
-  font-size: calc(0.96rem * var(--reading-scale, 1));
-  line-height: 1.5;
+  font-size: calc(0.95rem * var(--reading-scale, 1));
+  line-height: 1.45;
   resize: vertical;
 }
 
-.dm-composer-actions {
+.dm-composer-textarea:focus,
+.dm-composer-textarea:focus-visible {
+  outline: none;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.dm-emoji-anchor {
   position: relative;
   display: flex;
-  align-items: flex-end;
-  gap: 0.45rem;
+  align-items: center;
   flex-shrink: 0;
+  padding: 4px;
 }
 
 .dm-emoji-btn {
   display: inline-grid;
   place-items: center;
-  width: 46px;
-  min-height: 54px;
+  width: 38px;
+  height: 38px;
   padding: 0;
-  border: 1px solid var(--line-strong);
-  background: var(--paper);
-  color: var(--ink-2);
-  font-size: 1.25rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
   line-height: 1;
   transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .dm-emoji-btn:hover:not(:disabled) {
-  border-color: var(--rust);
+  border-color: var(--line);
   color: var(--rust);
   background: var(--surface-hover);
 }
 
 .dm-emoji-btn.active {
-  border-color: var(--rust);
+  border-color: var(--rust-line);
   background: var(--rust-soft);
-  color: var(--rust-deep);
+  color: var(--rust);
 }
 
 .dm-emoji-btn:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 
-.dm-composer-actions .emoji-popover {
+.dm-emoji-anchor .emoji-popover {
   left: auto;
   right: 0;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 10px);
 }
 
 .dm-send-btn {
-  align-self: flex-end;
-  min-height: 54px;
-  padding-inline: 1.15rem;
+  flex-shrink: 0;
+  min-height: 48px;
+  padding-inline: 1.2rem;
+  white-space: nowrap;
 }
 
 .dm-composer-hint {
   margin-top: 0.5rem;
   display: flex;
   align-items: center;
-  gap: 0.45rem;
+  justify-content: space-between;
+  gap: 0.75rem;
   font-family: var(--mono);
   font-size: 0.58rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
+}
+
+.dm-composer-hint-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.dm-composer-kbd {
+  white-space: nowrap;
+  flex-shrink: 0;
+  opacity: 0.8;
 }
 
 /* Responsive single-pane toggle on smaller viewports */
@@ -675,28 +719,23 @@
   }
 
   .dm-composer-row {
-    flex-direction: column;
-  }
-
-  .dm-composer-actions {
-    width: 100%;
-  }
-
-  .dm-emoji-btn {
-    width: 44px;
-    min-height: 40px;
+    gap: 0.45rem;
   }
 
   .dm-send-btn {
-    flex: 1 1 auto;
-    min-height: 40px;
+    padding-inline: 0.9rem;
   }
 
-  .dm-composer-actions .emoji-popover {
-    max-width: calc(100vw - 2.5rem);
+  .dm-composer-kbd {
+    display: none;
   }
 
-  .dm-composer-actions .emoji-grid--dense {
+  .dm-emoji-anchor .emoji-popover {
+    right: -4.5rem;
+    max-width: calc(100vw - 2rem);
+  }
+
+  .dm-emoji-anchor .emoji-grid--dense {
     max-height: 195px;
   }
 }

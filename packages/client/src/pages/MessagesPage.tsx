@@ -958,74 +958,94 @@ export function MessagesPage({
                     {sendError}
                   </div>
                 )}
-                <label htmlFor="dm-composer-input" className="field-label" style={{ marginBottom: '0.35rem' }}>
+                <label htmlFor="dm-composer-input" className="field-label dm-composer-label">
                   ENCRYPTED MESSAGE TO {activePeerDisplayName.toUpperCase()}
                 </label>
                 <div className="dm-composer-row">
-                  <textarea
-                    ref={composerRef}
-                    id="dm-composer-input"
-                    className="textarea dm-composer-textarea"
-                    rows={2}
-                    placeholder={
-                      nip44Supported
-                        ? `Write a private message to ${activePeerDisplayName}… (Enter to send, Shift+Enter for new line)`
-                        : 'NIP-44 encryption is required to send messages.'
-                    }
-                    value={draftText}
-                    onChange={(e) => {
-                      setDraftText(e.target.value);
-                      selectionRef.current = {
-                        start: e.target.selectionStart,
-                        end: e.target.selectionEnd,
-                      };
-                    }}
-                    onSelect={syncSelection}
-                    onKeyUp={syncSelection}
-                    onClick={syncSelection}
-                    onKeyDown={handleComposerKeyDown}
-                    disabled={sending || !nip44Supported}
-                  />
-                  <div className="dm-composer-actions" ref={emojiWrapRef}>
-                    <button
-                      type="button"
-                      className={`dm-emoji-btn ${emojiOpen ? 'active' : ''}`}
-                      data-testid="dm-emoji-toggle"
-                      aria-label="Insert emoji"
-                      aria-expanded={emojiOpen}
-                      aria-haspopup="dialog"
-                      title="Insert emoji"
-                      disabled={sending || !nip44Supported}
-                      onClick={() => {
-                        syncSelection();
-                        setEmojiOpen((open) => !open);
+                  <div className="dm-composer-field">
+                    <textarea
+                      ref={composerRef}
+                      id="dm-composer-input"
+                      className="textarea dm-composer-textarea"
+                      rows={1}
+                      placeholder={
+                        nip44Supported
+                          ? `Write a private message to ${activePeerDisplayName}…`
+                          : 'NIP-44 encryption is required to send messages.'
+                      }
+                      value={draftText}
+                      onChange={(e) => {
+                        setDraftText(e.target.value);
+                        selectionRef.current = {
+                          start: e.target.selectionStart,
+                          end: e.target.selectionEnd,
+                        };
                       }}
-                    >
-                      ☺
-                    </button>
-                    <button
-                      type="submit"
-                      className="btn dm-send-btn"
-                      disabled={sending || !draftText.trim() || !nip44Supported}
-                    >
-                      {sending ? 'ENCRYPTING…' : 'SEND →'}
-                    </button>
-                    {emojiOpen && (
-                      <EmojiPicker
-                        onSelect={handleInsertEmoji}
-                        onClose={() => {
-                          setEmojiOpen(false);
-                          composerRef.current?.focus();
+                      onSelect={syncSelection}
+                      onKeyUp={syncSelection}
+                      onClick={syncSelection}
+                      onKeyDown={handleComposerKeyDown}
+                      disabled={sending || !nip44Supported}
+                    />
+                    <div className="dm-emoji-anchor" ref={emojiWrapRef}>
+                      <button
+                        type="button"
+                        className={`dm-emoji-btn ${emojiOpen ? 'active' : ''}`}
+                        data-testid="dm-emoji-toggle"
+                        aria-label="Insert emoji"
+                        aria-expanded={emojiOpen}
+                        aria-haspopup="dialog"
+                        title="Insert emoji"
+                        disabled={sending || !nip44Supported}
+                        onClick={() => {
+                          syncSelection();
+                          setEmojiOpen((open) => !open);
                         }}
-                      />
-                    )}
+                      >
+                        <svg
+                          width="18"
+                          height="18"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.75"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                        >
+                          <circle cx="12" cy="12" r="9.5" />
+                          <path d="M8.5 14.5c.9 1.35 2.1 2 3.5 2s2.6-.65 3.5-2" />
+                          <circle cx="9" cy="10" r="0.9" fill="currentColor" stroke="none" />
+                          <circle cx="15" cy="10" r="0.9" fill="currentColor" stroke="none" />
+                        </svg>
+                      </button>
+                      {emojiOpen && (
+                        <EmojiPicker
+                          onSelect={handleInsertEmoji}
+                          onClose={() => {
+                            setEmojiOpen(false);
+                            composerRef.current?.focus();
+                          }}
+                        />
+                      )}
+                    </div>
                   </div>
+                  <button
+                    type="submit"
+                    className="btn dm-send-btn"
+                    disabled={sending || !draftText.trim() || !nip44Supported}
+                  >
+                    {sending ? 'ENCRYPTING…' : 'SEND →'}
+                  </button>
                 </div>
                 <div className="dm-composer-hint">
-                  <span className="status-dot status-dot-olive" />
-                  <span>
-                    NIP-17 gift wrap · NIP-70 protected · published only to this exclusive relay
+                  <span className="dm-composer-hint-left">
+                    <span className="status-dot status-dot-olive" />
+                    <span>
+                      NIP-17 gift wrap · NIP-70 protected · exclusive relay
+                    </span>
                   </span>
+                  <span className="dm-composer-kbd">Enter to send · Shift+Enter newline</span>
                 </div>
               </form>
             </>
