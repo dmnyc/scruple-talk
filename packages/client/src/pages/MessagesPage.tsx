@@ -242,7 +242,7 @@ export function MessagesPage({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
-  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const messagesListRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Sync URL param changes into active peer state
@@ -330,10 +330,13 @@ export function MessagesPage({
       .slice(0, 8);
   }, [knownMembers, newRecipientInput]);
 
-  // Auto-scroll to bottom when opening a thread or receiving/sending messages
+  // Auto-scroll the message log to the bottom without shifting outer page scroll
   useEffect(() => {
     if (!selectedPeer) return;
-    threadEndRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
+    const list = messagesListRef.current;
+    if (list) {
+      list.scrollTop = list.scrollHeight;
+    }
   }, [selectedPeer, activeMessages.length]);
 
   const handleSelectPeer = useCallback(
@@ -676,7 +679,12 @@ export function MessagesPage({
                 </div>
               </header>
 
-              <div className="dm-messages" role="log" aria-live="polite">
+              <div
+                ref={messagesListRef}
+                className="dm-messages"
+                role="log"
+                aria-live="polite"
+              >
                 {activeMessages.length === 0 ? (
                   <div className="dm-messages-empty">
                     {loading || decrypting ? (
@@ -718,7 +726,6 @@ export function MessagesPage({
                     </article>
                   ))
                 )}
-                <div ref={threadEndRef} />
               </div>
 
               <form className="dm-composer" onSubmit={handleFormSubmit}>
