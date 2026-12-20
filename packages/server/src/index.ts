@@ -34,6 +34,11 @@ import {
 import { openDatabase, type DatabaseSync } from '@scruple-talk/shared/db';
 import { AnalyticsService, createAnalyticsHttpHandler } from './analytics.js';
 import { AuthSessionService } from './auth-session.js';
+import {
+  createLinkPreviewHttpHandler,
+  LinkPreviewService,
+  type LinkPreviewServiceOptions,
+} from './link-preview.js';
 
 export {
   AnalyticsService,
@@ -54,6 +59,17 @@ export {
   type AuthSessionServiceOptions,
   type WhitelistedRequestAuthResult,
 } from './auth-session.js';
+export {
+  LinkPreviewError,
+  LinkPreviewService,
+  createLinkPreviewHttpHandler,
+  extractHtmlLinkMetadata,
+  isPublicIpAddress,
+  validatePublicPreviewUrl,
+  type DnsResolverFn,
+  type LinkPreviewHttpHandlerOptions,
+  type LinkPreviewServiceOptions,
+} from './link-preview.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -340,6 +356,10 @@ export interface ScrupleTalkServerOptions {
     allowedMimeTypes?: readonly string[];
     adminPubkeys?: readonly string[];
   };
+  linkPreviewOptions?: LinkPreviewServiceOptions & {
+    rateLimitMax?: number;
+    rateLimitWindowMs?: number;
+  };
 }
 
 export interface ScrupleTalkServerInstance {
@@ -350,6 +370,7 @@ export interface ScrupleTalkServerInstance {
   blossom: BlossomModule | null;
   analytics: AnalyticsService;
   authSession: AuthSessionService;
+  linkPreview: LinkPreviewService;
   host: string;
   port: number;
   httpUrl: string;
@@ -575,6 +596,14 @@ export async function createScrupleTalkServer(
     analytics,
   });
 
+  const linkPreview = new LinkPreviewService(options.linkPreviewOptions);
+  const linkPreviewHttpHandler = createLinkPreviewHttpHandler({
+    service: linkPreview,
+    rateLimitMax: options.linkPreviewOptions?.rateLimitMax,
+    rateLimitWindowMs: options.linkPreviewOptions?.rateLimitWindowMs,
+    nowMs: options.linkPreviewOptions?.nowMs,
+  });
+
   const blossom: BlossomModule | null = blossomEnabled
     ? createBlossomModule({
         db,
@@ -603,15 +632,19 @@ export async function createScrupleTalkServer(
     if (await analyticsHttpHandler(req, res)) {
       return;
     }
-    // (c) Payment & config REST API (`/api/*`)
+    // (c) Public URL metadata preview API (`/api/link-preview`)
+    if (await linkPreviewHttpHandler(req, res)) {
+      return;
+    }
+    // (d) Payment & config REST API (`/api/*`)
     if (await payment.router(req, res)) {
       return;
     }
-    // (d) Blossom media server (BUD-01/BUD-02/BUD-11/BUD-12)
+    // (e) Blossom media server (BUD-01/BUD-02/BUD-11/BUD-12)
     if (blossom && (await blossom.handler(req, res))) {
       return;
     }
-    // (e) Built SPA client static files + history fallback
+    // (f) Built SPA client static files + history fallback
     await staticHandler(req, res);
   };
 
@@ -644,6 +677,7 @@ export async function createScrupleTalkServer(
     blossom,
     analytics,
     authSession,
+    linkPreview,
     host,
     port: boundPort,
     httpUrl,

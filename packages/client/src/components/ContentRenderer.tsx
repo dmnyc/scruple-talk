@@ -13,7 +13,9 @@ import {
   type ForumLinkParseOptions,
   type ForumPostLinkRef,
 } from '../lib/routes';
+import { isPreviewablePublicUrl } from '../lib/link-preview';
 import { useHydrateProfiles, useProfile } from '../state/useProfile';
+import { UrlPreviewCard } from './UrlPreviewCard';
 
 interface ContentRendererProps {
   content: string;
@@ -22,6 +24,7 @@ interface ContentRendererProps {
   onNavigate?: (path: string) => void;
   forumLinkOptions?: ForumLinkParseOptions;
   renderForumPostPreview?: (ref: ForumPostLinkRef, key: string) => React.ReactNode;
+  enableUrlPreviews?: boolean;
 }
 
 const NostrProfileChip: React.FC<{ pubkey: string; bech32: string }> = ({ pubkey, bech32 }) => {
@@ -160,6 +163,7 @@ interface RenderContext {
   onNavigate?: (path: string) => void;
   forumLinkOptions?: ForumLinkParseOptions;
   renderForumPostPreview?: (ref: ForumPostLinkRef, key: string) => React.ReactNode;
+  enableUrlPreviews?: boolean;
 }
 
 function trimInlineEdges(nodes: InlineNode[]): InlineNode[] {
@@ -191,17 +195,24 @@ function trimInlineEdges(nodes: InlineNode[]): InlineNode[] {
   return result;
 }
 
-function collectNestedCustomForumLinks(
+function collectNestedCustomLinks(
   nodes: readonly InlineNode[],
-  options: ForumLinkParseOptions | undefined,
-  out: ForumPostLinkRef[],
+  ctx: RenderContext,
+  forumOut: ForumPostLinkRef[],
+  urlOut: string[],
 ): void {
   for (const node of nodes) {
     if (node.type === 'link') {
-      const ref = parseForumPostLink(node.url, options);
-      if (ref) out.push(ref);
+      const ref = ctx.renderForumPostPreview
+        ? parseForumPostLink(node.url, ctx.forumLinkOptions)
+        : null;
+      if (ref) {
+        forumOut.push(ref);
+      } else if (ctx.enableUrlPreviews && isPreviewablePublicUrl(node.url, ctx.forumLinkOptions)) {
+        urlOut.push(node.url);
+      }
     } else if (node.type === 'bold' || node.type === 'italic' || node.type === 'strike') {
-      collectNestedCustomForumLinks(node.children, options, out);
+      collectNestedCustomLinks(node.children, ctx, forumOut, urlOut);
     }
   }
 }
@@ -299,7 +310,7 @@ function renderParagraphBlock(
   key: string,
   ctx: RenderContext,
 ): React.ReactNode {
-  if (!ctx.renderForumPostPreview) {
+  if (!ctx.renderForumPostPreview && !ctx.enableUrlPreviews) {
     return (
       <p key={key} style={{ whiteSpace: 'pre-wrap' }}>
         {renderInlineNodes(children, key, ctx)}
@@ -309,7 +320,10 @@ function renderParagraphBlock(
 
   const elements: React.ReactNode[] = [];
   let buffer: InlineNode[] = [];
-  const deferredPreviews: ForumPostLinkRef[] = [];
+  const deferredForumPreviews: ForumPostLinkRef[] = [];
+  const deferredUrlPreviews: string[] = [];
+  const renderedForumPaths = new Set<string>();
+  const renderedUrls = new Set<string>();
   let segmentIdx = 0;
 
   const flushBuffer = () => {
@@ -326,28 +340,44 @@ function renderParagraphBlock(
 
   children.forEach((node, idx) => {
     if (node.type === 'link') {
-      const ref = parseForumPostLink(node.url, ctx.forumLinkOptions);
-      if (ref) {
+      const ref = ctx.renderForumPostPreview
+        ? parseForumPostLink(node.url, ctx.forumLinkOptions)
+        : null;
+      if (ref && ctx.renderForumPostPreview) {
         if (node.label === node.url) {
           flushBuffer();
-          elements.push(ctx.renderForumPostPreview!(ref, `${key}-fp${idx}`));
+          renderedForumPaths.add(ref.path);
+          elements.push(ctx.renderForumPostPreview(ref, `${key}-fp${idx}`));
           return;
         }
-        deferredPreviews.push(ref);
+        deferredForumPreviews.push(ref);
+      } else if (ctx.enableUrlPreviews && isPreviewablePublicUrl(node.url, ctx.forumLinkOptions)) {
+        if (node.label === node.url) {
+          flushBuffer();
+          renderedUrls.add(node.url);
+          elements.push(<UrlPreviewCard key={`${key}-up${idx}`} url={node.url} fallbackToLink />);
+          return;
+        }
+        deferredUrlPreviews.push(node.url);
       }
     } else if (node.type === 'bold' || node.type === 'italic' || node.type === 'strike') {
-      collectNestedCustomForumLinks(node.children, ctx.forumLinkOptions, deferredPreviews);
+      collectNestedCustomLinks(node.children, ctx, deferredForumPreviews, deferredUrlPreviews);
     }
     buffer.push(node);
   });
 
   flushBuffer();
 
-  const seenDeferred = new Set<string>();
-  deferredPreviews.forEach((ref, idx) => {
-    if (seenDeferred.has(ref.path)) return;
-    seenDeferred.add(ref.path);
+  deferredForumPreviews.forEach((ref, idx) => {
+    if (renderedForumPaths.has(ref.path)) return;
+    renderedForumPaths.add(ref.path);
     elements.push(ctx.renderForumPostPreview!(ref, `${key}-dfp${idx}`));
+  });
+
+  deferredUrlPreviews.forEach((url, idx) => {
+    if (renderedUrls.has(url)) return;
+    renderedUrls.add(url);
+    elements.push(<UrlPreviewCard key={`${key}-dup${idx}`} url={url} />);
   });
 
   if (elements.length === 1) return elements[0];
@@ -413,6 +443,7 @@ export const ContentRenderer: React.FC<ContentRendererProps> = ({
   onNavigate,
   forumLinkOptions,
   renderForumPostPreview,
+  enableUrlPreviews = false,
 }) => {
   const blocks = useMemo(() => parseContent(content), [content]);
   const referencedPubkeys = useMemo(() => extractReferencedPubkeys(content), [content]);
@@ -428,6 +459,7 @@ export const ContentRenderer: React.FC<ContentRendererProps> = ({
     onNavigate,
     forumLinkOptions,
     renderForumPostPreview,
+    enableUrlPreviews,
   };
 
   return <div className="doc">{renderBlocks(blocks, 'root', ctx)}</div>;
