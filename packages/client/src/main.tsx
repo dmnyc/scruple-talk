@@ -1,9 +1,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 
-// Self-hosted offline fonts matching scruple.money (zero sans-serif fonts)
+// Self-hosted offline fonts
 import '@fontsource/instrument-serif/400.css';
 import '@fontsource/instrument-serif/400-italic.css';
+import '@fontsource-variable/atkinson-hyperlegible-next/index.css';
+import '@fontsource-variable/atkinson-hyperlegible-next/wght-italic.css';
 import '@fontsource-variable/newsreader/index.css';
 import '@fontsource-variable/newsreader/standard-italic.css';
 import '@fontsource-variable/jetbrains-mono/index.css';

@@ -3,6 +3,7 @@ import { AuthModal } from './components/AuthModal';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { NewTopicModal } from './components/NewTopicModal';
+import { PreferencesModal } from './components/PreferencesModal';
 import { CategoryPage } from './pages/CategoryPage';
 import { ForumIndexPage } from './pages/ForumIndexPage';
 import { LatestTopicsPage } from './pages/LatestTopicsPage';
@@ -16,6 +17,7 @@ import { ConfigProvider } from './state/ConfigContext';
 import { ForumProvider } from './state/ForumContext';
 import { MessagesProvider } from './state/MessagesContext';
 import { NotificationsProvider } from './state/NotificationsContext';
+import { PreferencesProvider } from './state/PreferencesContext';
 import { RelayProvider } from './state/RelayContext';
 import { ThemeProvider } from './state/ThemeContext';
 
@@ -74,6 +76,7 @@ function matchRoute(path: string): RouteMatch {
 const AppShell: React.FC = () => {
   const [path, setPath] = useState<string>(() => readCurrentPath());
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [prefsModalOpen, setPrefsModalOpen] = useState(false);
   const [newTopicCategory, setNewTopicCategory] = useState<string | null>(null);
 
   const navigate = useCallback((nextPath: string) => {
@@ -105,6 +108,7 @@ const AppShell: React.FC = () => {
         currentPath={path}
         onNavigate={navigate}
         onOpenAuth={() => setAuthModalOpen(true)}
+        onOpenPreferences={() => setPrefsModalOpen(true)}
       />
 
       <main id="main-content" className="app-main">
@@ -174,6 +178,8 @@ const AppShell: React.FC = () => {
         onOpenAccess={() => navigate('/access')}
       />
 
+      <PreferencesModal open={prefsModalOpen} onClose={() => setPrefsModalOpen(false)} />
+
       <NewTopicModal
         open={newTopicCategory !== null}
         defaultCategorySlug={newTopicCategory ?? undefined}
@@ -186,19 +192,21 @@ const AppShell: React.FC = () => {
 
 export const App: React.FC = () => (
   <ThemeProvider>
-    <ConfigProvider>
-      <AuthProvider>
-        <RelayProvider>
-          <ForumProvider>
-            <MessagesProvider>
-              <NotificationsProvider>
-                <AppShell />
-              </NotificationsProvider>
-            </MessagesProvider>
-          </ForumProvider>
-        </RelayProvider>
-      </AuthProvider>
-    </ConfigProvider>
+    <PreferencesProvider>
+      <ConfigProvider>
+        <AuthProvider>
+          <RelayProvider>
+            <ForumProvider>
+              <MessagesProvider>
+                <NotificationsProvider>
+                  <AppShell />
+                </NotificationsProvider>
+              </MessagesProvider>
+            </ForumProvider>
+          </RelayProvider>
+        </AuthProvider>
+      </ConfigProvider>
+    </PreferencesProvider>
   </ThemeProvider>
 );
 

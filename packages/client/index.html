@@ -20,6 +20,16 @@
             var m = document.querySelector('meta[name="theme-color"]');
             if (m) m.content = t === 'dark' ? '#050404' : '#f3efe4';
           }
+          var fs = localStorage.getItem('scruple-talk-font-size');
+          var scales = { sm: '0.9', md: '1', lg: '1.15', xl: '1.3', xxl: '1.45' };
+          if (fs && scales[fs]) {
+            document.documentElement.dataset.fontSize = fs;
+            document.documentElement.style.setProperty('--reading-scale', scales[fs]);
+          }
+          var bf = localStorage.getItem('scruple-talk-body-font');
+          if (bf === 'accessible' || bf === 'serif') {
+            document.documentElement.dataset.bodyFont = bf;
+          }
         } catch (e) {}
       })();
     </script>
