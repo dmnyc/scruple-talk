@@ -13,7 +13,7 @@ import {
 import { clearAnalyticsSession } from '../lib/analytics-client';
 import { profilePool } from '../lib/profile-pool';
 
-interface AuthContextValue {
+export interface AuthContextValue {
   signer: NostrSigner | null;
   mode: SignerMode | null;
   pubkey: string | null;
@@ -24,6 +24,7 @@ interface AuthContextValue {
   bunkerAuthUrl: string | null;
   error: string | null;
   nip07Detected: boolean;
+  refreshNip07Detection: () => boolean;
   connectNip07: () => Promise<boolean>;
   connectBunker: (bunkerUri: string, remember?: boolean) => Promise<boolean>;
   disconnect: () => Promise<void>;
@@ -45,6 +46,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signerRef = useRef<NostrSigner | null>(null);
   signerRef.current = signer;
+
+  const refreshNip07Detection = useCallback((): boolean => {
+    const detected = isNip07Available();
+    setNip07Detected(detected);
+    return detected;
+  }, []);
 
   // Poll briefly for async window.nostr injection from browser extensions
   useEffect(() => {
@@ -221,6 +228,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         bunkerAuthUrl,
         error,
         nip07Detected,
+        refreshNip07Detection,
         connectNip07,
         connectBunker,
         disconnect,

@@ -18,6 +18,7 @@ import { copyToClipboard, explorerTxUrl, truncateMiddle } from '../lib/format';
 import { useAuth } from '../state/AuthContext';
 import { useConfig } from '../state/ConfigContext';
 import { useRelay } from '../state/RelayContext';
+import { Nip07SignerGuide, SIDECAR_SIGNER } from './Nip07SignerGuide';
 
 interface PaymentGateProps {
   onEnterForum?: () => void;
@@ -35,6 +36,7 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
     bunkerAuthUrl,
     error: authError,
     nip07Detected,
+    refreshNip07Detection,
     connectNip07,
     connectBunker,
     disconnect,
@@ -43,7 +45,7 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
   const { isWhitelistedConnected, retryAccess } = useRelay();
 
   const [authTab, setAuthTab] = useState<'nip07' | 'bunker' | 'npub'>(() =>
-    signer ? 'npub' : nip07Detected ? 'nip07' : 'npub',
+    signer ? 'npub' : 'nip07',
   );
   const [bunkerUri, setBunkerUri] = useState('');
   const [rememberBunker, setRememberBunker] = useState(true);
@@ -299,13 +301,15 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
               type="button"
               role="tab"
               aria-selected={authTab === 'nip07'}
-              className={`seg-tab ${authTab === 'nip07' ? 'active' : ''}`}
+              className={`seg-tab seg-tab-with-badge ${authTab === 'nip07' ? 'active' : ''}`}
               onClick={() => {
                 setAuthTab('nip07');
                 clearError();
+                refreshNip07Detection?.();
               }}
             >
-              NIP-07 EXTENSION
+              <span>NIP-07 EXTENSION</span>
+              <span className="auth-tab-badge">RECOMMENDED</span>
             </button>
             <button
               type="button"
@@ -364,7 +368,7 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
                       </button>
                     </div>
                   </div>
-                ) : (
+                ) : nip07Detected ? (
                   <>
                     <p style={{ fontSize: '0.94rem', color: 'var(--ink-2)', marginBottom: '0.95rem' }}>
                       Connect your browser Nostr extension to auto-fill your{' '}
@@ -378,12 +382,49 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
                     >
                       {connecting ? 'CONNECTING…' : 'CONNECT EXTENSION →'}
                     </button>
-                    {!nip07Detected && (
-                      <p style={{ marginTop: '0.65rem', fontSize: '0.84rem', color: 'var(--muted)' }}>
-                        No <code className="inline-code">window.nostr</code> extension detected yet.
-                        Use <strong>BUNKER://</strong> or <strong>ENTER NPUB</strong> to pay first.
-                      </p>
-                    )}
+                    <p style={{ marginTop: '0.7rem', fontSize: '0.82rem', color: 'var(--muted)' }}>
+                      Need a side-panel Nostr signer with PIN-encrypted keys? Try{' '}
+                      <a
+                        href={SIDECAR_SIGNER.siteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="auth-inline-link"
+                      >
+                        Sidecar ({SIDECAR_SIGNER.siteLabel}) ↗
+                      </a>
+                      .
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p style={{ fontSize: '0.94rem', color: 'var(--ink-2)', marginBottom: '0.85rem' }}>
+                      <strong>New to Nostr?</strong> Install a browser signer extension to create
+                      your <code className="inline-code">npub</code> and authenticate over NIP-42.
+                    </p>
+                    <Nip07SignerGuide compact />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginTop: '0.85rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        disabled={connecting}
+                        onClick={() => void connectNip07()}
+                      >
+                        {connecting ? 'CONNECTING…' : 'CONNECT EXTENSION →'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-subtle"
+                        onClick={() => refreshNip07Detection?.()}
+                        disabled={connecting}
+                      >
+                        RE-CHECK
+                      </button>
+                    </div>
+                    <p style={{ marginTop: '0.65rem', fontSize: '0.82rem', color: 'var(--muted)' }}>
+                      Already have an <code className="inline-code">npub</code>? Switch to{' '}
+                      <strong>ENTER NPUB</strong> to pay first, or reload after installing an
+                      extension.
+                    </p>
                   </>
                 )}
               </div>
@@ -826,7 +867,7 @@ export const PaymentGate: React.FC<PaymentGateProps> = ({ onEnterForum, compact 
                     type="button"
                     className="btn"
                     style={{ width: '100%' }}
-                    onClick={() => setAuthTab(nip07Detected ? 'nip07' : 'bunker')}
+                    onClick={() => setAuthTab('nip07')}
                   >
                     COMPLETE NIP-42 SIGN IN TO ENTER →
                   </button>

@@ -173,7 +173,7 @@ export class Nip07Signer implements NostrSigner {
     const resolved = provider ?? (typeof window !== 'undefined' ? window.nostr : undefined);
     if (!resolved || typeof resolved.getPublicKey !== 'function' || typeof resolved.signEvent !== 'function') {
       throw new Error(
-        'No NIP-07 Nostr browser extension detected (install Alby, nos2x, or another NIP-07 extension, or sign in via bunker://).',
+        'No NIP-07 Nostr browser extension detected (install Sidecar from sidecar.top, Alby, or nos2x, or sign in via bunker://).',
       );
     }
     this.provider = resolved;
