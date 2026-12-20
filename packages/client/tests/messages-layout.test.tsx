@@ -176,4 +176,93 @@ describe('MessagesPage layout & internal scroll', () => {
     expect(threadBlock).toContain('min-height: 0');
     expect(threadBlock).toContain('overflow: hidden');
   });
+
+  it('opens the full EmojiPicker from the DM reply composer and inserts emojis at cursor position', () => {
+    messagesState.nip44Supported = true;
+    act(() => {
+      root.render(<MessagesPage peerPubkeyParam={PEER_PUBKEY} />);
+    });
+
+    const textarea = container.querySelector('#dm-composer-input') as HTMLTextAreaElement;
+    const toggleBtn = container.querySelector('[data-testid="dm-emoji-toggle"]') as HTMLButtonElement;
+    expect(textarea).not.toBeNull();
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn.disabled).toBe(false);
+    expect(container.querySelector('[data-testid="emoji-picker"]')).toBeNull();
+
+    // Type initial draft and position cursor between "Hello " and "friend"
+    const nativeSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLTextAreaElement.prototype,
+      'value',
+    )?.set;
+    act(() => {
+      nativeSetter?.call(textarea, 'Hello friend');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => {
+      textarea.setSelectionRange(6, 6);
+      textarea.dispatchEvent(new Event('select', { bubbles: true }));
+    });
+
+    // Open DM emoji picker
+    act(() => {
+      toggleBtn.click();
+    });
+
+    const picker = container.querySelector('[data-testid="emoji-picker"]') as HTMLElement;
+    expect(picker).not.toBeNull();
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+
+    // Toggle the + button to browse the full Unicode catalog and pick Italy flag
+    const catalogBtn = container.querySelector(
+      '[data-testid="emoji-catalog-toggle"]',
+    ) as HTMLButtonElement;
+    expect(catalogBtn).not.toBeNull();
+    act(() => {
+      catalogBtn.click();
+    });
+    expect(picker.dataset.catalogMode).toBe('full');
+
+    const flagsTab = container.querySelector(
+      '[data-testid="emoji-unicode-tab-8"]',
+    ) as HTMLButtonElement;
+    act(() => {
+      flagsTab.click();
+    });
+
+    const italyBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.emoji-cell')).find(
+      (btn) => btn.textContent === '🇮🇹',
+    );
+    expect(italyBtn).toBeDefined();
+
+    act(() => {
+      italyBtn!.click();
+    });
+
+    expect(textarea.value).toBe('Hello 🇮🇹friend');
+    expect(container.querySelector('[data-testid="emoji-picker"]')).toBeNull();
+
+    // Reopen and verify clicking outside dismisses the picker
+    act(() => {
+      toggleBtn.click();
+    });
+    expect(container.querySelector('[data-testid="emoji-picker"]')).not.toBeNull();
+
+    act(() => {
+      document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(container.querySelector('[data-testid="emoji-picker"]')).toBeNull();
+  });
+
+  it('disables the DM emoji picker toggle when NIP-44 encryption is unavailable', () => {
+    messagesState.nip44Supported = false;
+    act(() => {
+      root.render(<MessagesPage peerPubkeyParam={PEER_PUBKEY} />);
+    });
+
+    const toggleBtn = container.querySelector('[data-testid="dm-emoji-toggle"]') as HTMLButtonElement;
+    expect(toggleBtn).not.toBeNull();
+    expect(toggleBtn.disabled).toBe(true);
+    messagesState.nip44Supported = true;
+  });
 });
