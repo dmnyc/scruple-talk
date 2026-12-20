@@ -103,3 +103,67 @@ export interface LinkPreviewResponse {
   favicon: string | null;
   fetchedAt: number;
 }
+
+export interface TradeTxOutputDTO {
+  addrHash: string;
+  amountGrains: number;
+}
+
+export interface TradeVerifyTxResponse {
+  found: boolean;
+  txid: string;
+  confirmations: number;
+  inMempool: boolean;
+  doubleSpendDetected: boolean;
+  matchedAddress?: boolean;
+  matchedGrains?: number;
+  outputs: TradeTxOutputDTO[];
+}
+
+export interface TradeAttestRequest {
+  tradeId: string;
+  txid: string;
+  recipientAddress?: string;
+  minGrains?: number;
+}
+
+export interface TradeAttestResponse {
+  tradeId: string;
+  verified: boolean;
+  confirmations: number;
+  verifiedAt: number;
+  doubleSpendDetected?: boolean;
+  reason?: string;
+}
+
+/**
+ * Privacy-safe public attestation summary.
+ * NEVER includes amounts, txids, txid hashes, addresses, or pubkeys.
+ */
+export interface TradeAttestationRecordDTO {
+  verified: true;
+  confirmations: number;
+  verifiedAt: number;
+}
+
+export interface TradeAttestationsResponse {
+  attestations: Record<string, TradeAttestationRecordDTO>;
+}
+
+export interface SimulateTradeTxRequest {
+  address: string;
+  grains: number;
+  confirmations?: number;
+  txid?: string;
+  doubleSpendDetected?: boolean;
+}
+
+export interface SimulateTradeTxResponse {
+  txid: string;
+  address: string;
+  addrHash: string;
+  grains: number;
+  confirmations: number;
+  inMempool: boolean;
+  doubleSpendDetected: boolean;
+}

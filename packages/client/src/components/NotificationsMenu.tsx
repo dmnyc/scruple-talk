@@ -5,6 +5,7 @@ import {
   useNotifications,
   type NotificationItem,
 } from '../state/NotificationsContext';
+import { useOptionalTrade } from '../state/TradeContext';
 import { useHydrateProfiles, useProfile } from '../state/useProfile';
 import { Avatar } from './Avatar';
 
@@ -31,8 +32,16 @@ const NotificationRow: React.FC<NotificationRowProps> = ({ item, onSelect }) => 
       <Avatar pubkey={item.actorPubkey} profile={profile} size={28} />
       <div className="notif-item-body">
         <div className="notif-item-meta">
-          <span className={`badge ${item.kind === 'dm' ? 'badge-olive' : 'badge-rust'}`}>
-            {item.kind === 'dm' ? 'DM' : 'REPLY'}
+          <span
+            className={`badge ${
+              item.kind === 'dm'
+                ? 'badge-olive'
+                : item.kind === 'trade'
+                  ? 'badge-gold'
+                  : 'badge-rust'
+            }`}
+          >
+            {item.kind === 'dm' ? 'DM' : item.kind === 'trade' ? 'TRADE' : 'REPLY'}
           </span>
           <span className="notif-item-actor">{actorName}</span>
           <time
@@ -52,6 +61,8 @@ const NotificationRow: React.FC<NotificationRowProps> = ({ item, onSelect }) => 
 
 export const NotificationsMenu: React.FC<NotificationsMenuProps> = ({ onNavigate }) => {
   const { notifications, unreadCount, hasUnread, markRead, markAllRead } = useNotifications();
+  const trade = useOptionalTrade();
+  const tradeActionCount = trade?.actionNeededCount ?? 0;
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -149,6 +160,20 @@ export const NotificationsMenu: React.FC<NotificationsMenuProps> = ({ onNavigate
           </div>
 
           <div className="notif-dropdown-foot">
+            {tradeActionCount > 0 && (
+              <button
+                type="button"
+                className="notif-foot-link"
+                style={{ borderBottom: '1px solid var(--line)' }}
+                onClick={() => {
+                  setOpen(false);
+                  onNavigate('/trade?tab=my-trades');
+                }}
+              >
+                <span>PENDING TRADES ({tradeActionCount})</span>
+                <span>→</span>
+              </button>
+            )}
             <button
               type="button"
               className="notif-foot-link"

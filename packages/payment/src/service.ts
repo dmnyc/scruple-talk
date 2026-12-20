@@ -1,7 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   DEFAULT_MIN_PAYMENT_GRAINS_NUMBER,
   extractScashToken,
+  isHex64,
+  isValidTradeId,
   normalizePubkey,
   parseScrupleAddress,
   pubkeyToNpub,
@@ -13,6 +15,12 @@ import {
   type PayWithEcashRequest,
   type PaymentBackend,
   type SimulatePaymentRequest,
+  type SimulateTradeTxRequest,
+  type SimulateTradeTxResponse,
+  type TradeAttestRequest,
+  type TradeAttestResponse,
+  type TradeAttestationsResponse,
+  type TradeVerifyTxResponse,
   type WhitelistEntry,
 } from '@scruple-talk/shared';
 import { AddressPoolExhaustedError } from './allocators/pool.js';
@@ -589,6 +597,327 @@ export class PaymentService {
       chain,
       whitelistedCount: this.store.count(),
       pendingInvoices: this.store.countPendingInvoices(),
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // P2P Trade Transaction Verification & Privacy-Safe Attestations
+  // ---------------------------------------------------------------------------
+
+  private resolveOptionalAddrHash(rawAddress?: string): string | null {
+    if (rawAddress === undefined || rawAddress === null) return null;
+    const trimmed = rawAddress.trim();
+    if (!trimmed) return null;
+    if (isHex64(trimmed)) {
+      return trimmed.toLowerCase();
+    }
+    const parsed = parseScrupleAddress(trimmed);
+    if (!parsed.ok) {
+      throw new PaymentError('invalid_address', parsed.error, 400);
+    }
+    return parsed.addrHash;
+  }
+
+  /**
+   * Live Scruple tx verification for the private P2P trade workbench.
+   * Checks mempool/confirmed outputs and active 0-conf double-spend proofs.
+   */
+  async verifyTradeTx(params: {
+    txid: string;
+    address?: string;
+    minGrains?: number;
+  }): Promise<TradeVerifyTxResponse> {
+    if (typeof params.txid !== 'string' || !isHex64(params.txid.trim())) {
+      throw new PaymentError(
+        'invalid_txid',
+        'txid must be a 64-character hexadecimal transaction ID.',
+        400,
+      );
+    }
+
+    const txid = params.txid.trim().toLowerCase();
+    const targetAddrHash = this.resolveOptionalAddrHash(params.address);
+
+    if (
+      params.minGrains !== undefined &&
+      (typeof params.minGrains !== 'number' ||
+        !Number.isSafeInteger(params.minGrains) ||
+        params.minGrains <= 0)
+    ) {
+      throw new PaymentError(
+        'invalid_input',
+        'minGrains must be a positive safe integer.',
+        400,
+      );
+    }
+
+    if (typeof this.backend.verifyTransaction !== 'function') {
+      throw new PaymentError(
+        'unsupported',
+        'Transaction verification is not supported by the active payment backend.',
+        501,
+      );
+    }
+
+    let result;
+    try {
+      result = await this.backend.verifyTransaction(txid);
+    } catch (err) {
+      throw new PaymentError(
+        'backend_error',
+        `Failed to verify transaction: ${err instanceof Error ? err.message : String(err)}`,
+        502,
+      );
+    }
+
+    const outputs = result.outputs.map((o) => ({
+      addrHash: o.addrHash.toLowerCase(),
+      amountGrains: toSafeGrainsNumber(o.amountGrains),
+    }));
+
+    const response: TradeVerifyTxResponse = {
+      found: result.found,
+      txid,
+      confirmations: result.confirmations,
+      inMempool: result.inMempool,
+      doubleSpendDetected: result.doubleSpendDetected,
+      outputs,
+    };
+
+    if (targetAddrHash !== null) {
+      let sumForAddress = 0n;
+      let hasAddressMatch = false;
+      for (const out of result.outputs) {
+        if (out.addrHash.toLowerCase() === targetAddrHash) {
+          hasAddressMatch = true;
+          sumForAddress += out.amountGrains;
+        }
+      }
+      response.matchedAddress = result.found && hasAddressMatch;
+      response.matchedGrains = result.found ? toSafeGrainsNumber(sumForAddress) : 0;
+    } else if (params.minGrains !== undefined) {
+      let totalSum = 0n;
+      for (const out of result.outputs) {
+        totalSum += out.amountGrains;
+      }
+      response.matchedGrains = result.found ? toSafeGrainsNumber(totalSum) : 0;
+    }
+
+    return response;
+  }
+
+  /**
+   * Verify a Scruple L1 trade transaction and record a privacy-safe attestation
+   * storing ONLY `(trade_id, sha256(txid), confirmations, verified_at)`.
+   * Prevents reusing a single txid across multiple trades while never storing raw txids,
+   * addresses, or grain amounts.
+   */
+  async attestTradeTx(req: TradeAttestRequest): Promise<TradeAttestResponse> {
+    if (!isValidTradeId(req.tradeId)) {
+      throw new PaymentError(
+        'invalid_trade_id',
+        'tradeId must be 1–128 URL-safe characters.',
+        400,
+      );
+    }
+    const tradeId = req.tradeId.trim();
+
+    const verified = await this.verifyTradeTx({
+      txid: req.txid,
+      address: req.recipientAddress,
+      minGrains: req.minGrains,
+    });
+
+    if (!verified.found) {
+      return {
+        tradeId,
+        verified: false,
+        confirmations: 0,
+        verifiedAt: 0,
+        reason: 'Transaction not found on Scruple chain or mempool.',
+      };
+    }
+
+    if (verified.doubleSpendDetected) {
+      return {
+        tradeId,
+        verified: false,
+        confirmations: 0,
+        verifiedAt: 0,
+        doubleSpendDetected: true,
+        reason: 'Zero-conf double-spend proof detected for this transaction.',
+      };
+    }
+
+    const hasRecipientCheck =
+      typeof req.recipientAddress === 'string' && req.recipientAddress.trim().length > 0;
+    if (hasRecipientCheck && !verified.matchedAddress) {
+      return {
+        tradeId,
+        verified: false,
+        confirmations: verified.confirmations,
+        verifiedAt: 0,
+        reason: 'Transaction does not pay the expected Scruple recipient address.',
+      };
+    }
+
+    if (req.minGrains !== undefined && (verified.matchedGrains ?? 0) < req.minGrains) {
+      return {
+        tradeId,
+        verified: false,
+        confirmations: verified.confirmations,
+        verifiedAt: 0,
+        reason: 'Transaction output amount is below the required minimum grains.',
+      };
+    }
+
+    const txidHash = createHash('sha256').update(verified.txid, 'utf8').digest('hex');
+    const recorded = this.store.upsertTradeAttestation({
+      tradeId,
+      txidHash,
+      confirmations: verified.confirmations,
+      verifiedAt: this.nowSecFn(),
+    });
+
+    if (!recorded.ok) {
+      if (recorded.conflict === 'txid_already_used') {
+        throw new PaymentError(
+          'txid_already_attested',
+          'This transaction has already been attested for another trade.',
+          409,
+        );
+      }
+      throw new PaymentError(
+        'trade_already_attested',
+        'This trade has already been attested with a different transaction.',
+        409,
+      );
+    }
+
+    return {
+      tradeId: recorded.record.tradeId,
+      verified: true,
+      confirmations: recorded.record.confirmations,
+      verifiedAt: recorded.record.verifiedAt,
+    };
+  }
+
+  /**
+   * Public batch lookup of verified trade attestations.
+   * PRIVACY INVARIANT: Returns ONLY `{ verified: true, confirmations, verifiedAt }` per tradeId
+   * — zero amounts, zero txids, zero txid hashes, zero addresses, zero pubkeys.
+   */
+  getTradeAttestations(tradeIds: string[]): TradeAttestationsResponse {
+    const unique = Array.from(new Set(tradeIds.map((id) => id.trim()).filter(Boolean)));
+    if (unique.length > 250) {
+      throw new PaymentError(
+        'too_many_trade_ids',
+        'At most 250 tradeIds may be queried per request.',
+        400,
+      );
+    }
+
+    const records = this.store.getTradeAttestations(unique);
+    const attestations: TradeAttestationsResponse['attestations'] = {};
+    for (const [tradeId, rec] of records.entries()) {
+      attestations[tradeId] = {
+        verified: true,
+        confirmations: rec.confirmations,
+        verifiedAt: rec.verifiedAt,
+      };
+    }
+    return { attestations };
+  }
+
+  /**
+   * Dev/mock-only helper: register a simulated Scruple txid to any valid Scruple address/grains
+   * for local P2P trade verification & attestation testing.
+   */
+  async simulateTradeTx(req: SimulateTradeTxRequest): Promise<SimulateTradeTxResponse> {
+    if (typeof this.backend.simulateDeposit !== 'function') {
+      throw new PaymentError(
+        'forbidden',
+        'Simulated trade transactions are only supported when using the mock payment backend.',
+        403,
+      );
+    }
+
+    if (typeof req.address !== 'string' || !req.address.trim()) {
+      throw new PaymentError('invalid_input', 'address must be a non-empty string.', 400);
+    }
+
+    const trimmedAddr = req.address.trim();
+    let addrHash: string;
+    let canonicalAddress: string;
+    if (isHex64(trimmedAddr)) {
+      addrHash = trimmedAddr.toLowerCase();
+      canonicalAddress = addrHash;
+    } else {
+      const parsed = parseScrupleAddress(trimmedAddr);
+      if (!parsed.ok) {
+        throw new PaymentError('invalid_address', parsed.error, 400);
+      }
+      addrHash = parsed.addrHash;
+      canonicalAddress = parsed.address;
+    }
+
+    if (typeof req.grains !== 'number' || !Number.isSafeInteger(req.grains) || req.grains <= 0) {
+      throw new PaymentError('invalid_input', 'grains must be a positive safe integer.', 400);
+    }
+
+    const confirmations = req.confirmations ?? 0;
+    if (
+      typeof confirmations !== 'number' ||
+      !Number.isSafeInteger(confirmations) ||
+      confirmations < 0
+    ) {
+      throw new PaymentError(
+        'invalid_input',
+        'confirmations must be a non-negative safe integer.',
+        400,
+      );
+    }
+
+    let txid: string;
+    if (req.txid !== undefined) {
+      if (typeof req.txid !== 'string' || !isHex64(req.txid.trim())) {
+        throw new PaymentError(
+          'invalid_txid',
+          'txid must be a 64-character hexadecimal string.',
+          400,
+        );
+      }
+      txid = req.txid.trim().toLowerCase();
+    } else {
+      txid = randomBytes(32).toString('hex');
+    }
+
+    const doubleSpendDetected = confirmations === 0 && Boolean(req.doubleSpendDetected);
+
+    try {
+      await this.backend.simulateDeposit({
+        addressOrHash: addrHash,
+        amountGrains: BigInt(req.grains),
+        confirmations,
+        txid,
+        doubleSpendDetected,
+      });
+    } catch (err) {
+      throw new PaymentError(
+        'invalid_input',
+        err instanceof Error ? err.message : String(err),
+        400,
+      );
+    }
+
+    return {
+      txid,
+      address: canonicalAddress,
+      addrHash,
+      grains: req.grains,
+      confirmations,
+      inMempool: confirmations === 0,
+      doubleSpendDetected,
     };
   }
 }

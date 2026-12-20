@@ -12,6 +12,7 @@ import React, {
 import { NOSTR_KINDS, normalizePubkey, type NostrEvent } from '@scruple-talk/shared';
 import {
   createNip17Wraps,
+  NonDmRumorKindError,
   unwrapNip17GiftWrap,
   type DirectMessage,
 } from '../lib/nip17';
@@ -394,6 +395,11 @@ export function MessagesProvider({ children }: { children: ReactNode }): ReactEl
           }
         } catch (err) {
           if (sessionGenRef.current !== gen) break;
+          // Silently ignore non-DM NIP-59 wraps (e.g., kind:1410 private trade steps)
+          if (err instanceof NonDmRumorKindError) {
+            failedWrapsRef.current.delete(wrap.id);
+            continue;
+          }
           failedWrapsRef.current.set(wrap.id, wrap);
           const msg =
             err instanceof Error

@@ -12,6 +12,7 @@ import { MessagesPage } from './pages/MessagesPage';
 import { PaywallPage } from './pages/PaywallPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { TopicPage } from './pages/TopicPage';
+import { TradePage } from './pages/TradePage';
 import { AuthProvider } from './state/AuthContext';
 import { ConfigProvider } from './state/ConfigContext';
 import { ForumProvider } from './state/ForumContext';
@@ -20,6 +21,7 @@ import { NotificationsProvider } from './state/NotificationsContext';
 import { PreferencesProvider } from './state/PreferencesContext';
 import { RelayProvider } from './state/RelayContext';
 import { ThemeProvider } from './state/ThemeContext';
+import { TradeProvider } from './state/TradeContext';
 import { matchRoute, readCurrentLocation, type NavigateOptions } from './lib/routes';
 
 const AppShell: React.FC = () => {
@@ -135,6 +137,16 @@ const AppShell: React.FC = () => {
           />
         )}
 
+        {route.view === 'trade' && (
+          <TradePage
+            initialOrderId={route.orderId}
+            initialTradeId={route.tradeId}
+            initialTab={route.tab}
+            onNavigate={navigate}
+            onOpenAuth={() => setAuthModalOpen(true)}
+          />
+        )}
+
         {route.view === 'access' && <PaywallPage onNavigate={navigate} />}
       </main>
 
@@ -166,9 +178,11 @@ export const App: React.FC = () => (
           <RelayProvider>
             <ForumProvider>
               <MessagesProvider>
-                <NotificationsProvider>
-                  <AppShell />
-                </NotificationsProvider>
+                <TradeProvider>
+                  <NotificationsProvider>
+                    <AppShell />
+                  </NotificationsProvider>
+                </TradeProvider>
               </MessagesProvider>
             </ForumProvider>
           </RelayProvider>

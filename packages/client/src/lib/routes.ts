@@ -3,6 +3,7 @@ export type RouteMatch =
   | { view: 'latest' }
   | { view: 'leaderboards' }
   | { view: 'access' }
+  | { view: 'trade'; orderId?: string; tradeId?: string; tab?: 'book' | 'my-trades' | 'recent' }
   | { view: 'category'; slug: string }
   | { view: 'topic'; topicId: string; targetPostId?: string }
   | { view: 'profile'; pubkeyParam: string }
@@ -74,11 +75,11 @@ export function buildTopicPostUrl(
 
 export function readCurrentLocation(): string {
   if (typeof window === 'undefined') return '/';
-  const { pathname, hash } = window.location;
+  const { pathname, search, hash } = window.location;
   if (hash === '#pay' || hash === '#/access') {
     return '/access';
   }
-  return `${pathname || '/'}${hash || ''}`;
+  return `${pathname || '/'}${search || ''}${hash || ''}`;
 }
 
 export function matchRoute(locationStr: string): RouteMatch {
@@ -88,6 +89,7 @@ export function matchRoute(locationStr: string): RouteMatch {
   const rawHash = hashIdx >= 0 ? trimmed.slice(hashIdx + 1) : '';
   const queryIdx = withoutHash.indexOf('?');
   const rawPath = queryIdx >= 0 ? withoutHash.slice(0, queryIdx) : withoutHash;
+  const rawQuery = queryIdx >= 0 ? withoutHash.slice(queryIdx + 1) : '';
 
   if (rawHash === 'pay' || rawHash === '/access') {
     return { view: 'access' };
@@ -98,6 +100,23 @@ export function matchRoute(locationStr: string): RouteMatch {
   if (clean === '/latest') return { view: 'latest' };
   if (clean === '/leaderboards' || clean === '/leaderboard') return { view: 'leaderboards' };
   if (clean === '/access' || clean === '/pay') return { view: 'access' };
+
+  if (clean === '/trade' || clean.startsWith('/trade/')) {
+    const params = new URLSearchParams(rawQuery);
+    const tabRaw = params.get('tab');
+    const tab =
+      tabRaw === 'book' || tabRaw === 'my-trades' || tabRaw === 'recent' ? tabRaw : undefined;
+    const tradeIdParam = params.get('trade')?.trim() || undefined;
+    const orderQueryParam = params.get('order')?.trim() || undefined;
+    const orderMatch = clean.match(/^\/trade\/([^/]+)$/);
+    const orderId = orderMatch ? safeDecode(orderMatch[1]) : orderQueryParam;
+    return {
+      view: 'trade',
+      ...(orderId ? { orderId } : {}),
+      ...(tradeIdParam ? { tradeId: tradeIdParam } : {}),
+      ...(tab ? { tab } : {}),
+    };
+  }
 
   const catMatch = clean.match(/^\/(?:c|forum)\/([^/]+)$/);
   if (catMatch) {

@@ -13,6 +13,12 @@ import {
   type LinkPreviewResponse,
   type PayWithEcashRequest,
   type SimulatePaymentRequest,
+  type SimulateTradeTxRequest,
+  type SimulateTradeTxResponse,
+  type TradeAttestRequest,
+  type TradeAttestResponse,
+  type TradeAttestationsResponse,
+  type TradeVerifyTxResponse,
 } from '@scruple-talk/shared';
 
 export class ApiClientError extends Error {
@@ -138,4 +144,77 @@ export function fetchLinkPreview(url: string, signal?: AbortSignal): Promise<Lin
     `/api/link-preview?url=${encodeURIComponent(url.trim())}`,
     signal ? { signal } : undefined,
   );
+}
+
+export interface VerifyTradeTxOptions {
+  address?: string;
+  minGrains?: number;
+}
+
+export function verifyTradeTx(
+  txid: string,
+  opts?: VerifyTradeTxOptions,
+): Promise<TradeVerifyTxResponse> {
+  const params = new URLSearchParams();
+  if (opts?.address && opts.address.trim().length > 0) {
+    params.set('address', opts.address.trim());
+  }
+  if (
+    typeof opts?.minGrains === 'number' &&
+    Number.isSafeInteger(opts.minGrains) &&
+    opts.minGrains > 0
+  ) {
+    params.set('minGrains', String(opts.minGrains));
+  }
+  const qs = params.toString();
+  const url = `/api/trade/verify-tx/${encodeURIComponent(txid.trim())}${qs ? `?${qs}` : ''}`;
+  return requestJson<TradeVerifyTxResponse>(url);
+}
+
+export function attestTradeTx(req: TradeAttestRequest): Promise<TradeAttestResponse> {
+  return requestJson<TradeAttestResponse>('/api/trade/attest-tx', {
+    method: 'POST',
+    body: JSON.stringify({
+      tradeId: req.tradeId.trim(),
+      txid: req.txid.trim(),
+      ...(req.recipientAddress !== undefined
+        ? { recipientAddress: req.recipientAddress.trim() }
+        : {}),
+      ...(req.minGrains !== undefined ? { minGrains: req.minGrains } : {}),
+    }),
+  });
+}
+
+const ATTESTATION_BATCH_SIZE = 100;
+
+export async function fetchTradeAttestations(
+  tradeIds: readonly string[],
+): Promise<TradeAttestationsResponse> {
+  const uniqueIds = Array.from(
+    new Set(tradeIds.map((id) => id.trim()).filter((id) => id.length > 0)),
+  );
+  if (uniqueIds.length === 0) {
+    return { attestations: {} };
+  }
+
+  const merged: TradeAttestationsResponse['attestations'] = {};
+  for (let i = 0; i < uniqueIds.length; i += ATTESTATION_BATCH_SIZE) {
+    const batch = uniqueIds.slice(i, i + ATTESTATION_BATCH_SIZE);
+    const params = new URLSearchParams({ tradeIds: batch.join(',') });
+    const res = await requestJson<TradeAttestationsResponse>(
+      `/api/trade/attestations?${params.toString()}`,
+    );
+    if (res && res.attestations && typeof res.attestations === 'object') {
+      Object.assign(merged, res.attestations);
+    }
+  }
+
+  return { attestations: merged };
+}
+
+export function simulateTradeTx(req: SimulateTradeTxRequest): Promise<SimulateTradeTxResponse> {
+  return requestJson<SimulateTradeTxResponse>('/api/dev/simulate-trade-tx', {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
 }

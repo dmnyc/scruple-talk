@@ -59,6 +59,21 @@ export interface AddressAllocator {
   allocateAddress(pubkeyHex: string): Promise<AllocatedDepositAddress>;
 }
 
+export interface VerifiedTxOutput {
+  addrHash: string;
+  amountGrains: bigint;
+}
+
+export interface VerifiedTransactionResult {
+  found: boolean;
+  txid: string;
+  confirmations: number;
+  inMempool: boolean;
+  doubleSpendDetected: boolean;
+  blockHeight: number | null;
+  outputs: VerifiedTxOutput[];
+}
+
 export interface PaymentBackend {
   readonly mode: PaymentBackendMode;
   readonly network: ScrupleNetwork;
@@ -73,6 +88,12 @@ export interface PaymentBackend {
   checkDeposits(
     addresses: Array<{ addrHash: string; address: string }>,
   ): Promise<Map<string, DepositCheckResult>>;
+
+  /**
+   * Look up a specific Scruple transaction by txid (mempool or confirmed),
+   * returning its outputs, confirmation count, and double-spend status.
+   */
+  verifyTransaction?(txid: string): Promise<VerifiedTransactionResult>;
 
   /** Report backend reachability and current chain tip / mempool stats. */
   getHealth(): Promise<ChainHealthStatus>;
