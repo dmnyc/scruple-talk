@@ -117,6 +117,16 @@ describe('Mobile header responsiveness & horizontal overflow prevention', () => 
 
     const htmlBlock = globalCss.match(/html\s*\{[^}]*\}/)?.[0] ?? '';
     expect(htmlBlock).toContain('overflow-x: clip');
+    expect(htmlBlock).toContain('scroll-padding-top: calc(var(--header-h) + 1rem)');
+
+    const appShellBlock = globalCss.match(/\.app-shell\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(appShellBlock).toContain('padding-top: var(--header-h)');
+
+    const siteHeaderBlock = forumCss.match(/\.site-header\s*\{[^}]*\}/)?.[0] ?? '';
+    expect(siteHeaderBlock).toContain('position: fixed;');
+    expect(siteHeaderBlock).toContain('top: 0;');
+    expect(siteHeaderBlock).toContain('left: 0;');
+    expect(siteHeaderBlock).toContain('right: 0;');
 
     // Top-right header actions are frameless (no border or card box)
     for (const selector of [

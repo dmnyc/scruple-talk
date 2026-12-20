@@ -14,6 +14,7 @@ html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   scroll-behavior: smooth;
+  scroll-padding-top: calc(var(--header-h) + 1rem);
   overflow-x: clip;
   max-width: 100%;
 }
@@ -107,6 +108,7 @@ button {
   width: 100%;
   max-width: 100%;
   min-width: 0;
+  padding-top: var(--header-h);
   display: flex;
   flex-direction: column;
 }
