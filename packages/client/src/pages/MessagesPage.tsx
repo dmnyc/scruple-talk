@@ -21,6 +21,7 @@ import {
 import { AuthorName } from '../components/AuthorName';
 import { Avatar } from '../components/Avatar';
 import { ContentRenderer } from '../components/ContentRenderer';
+import { EmojiPicker } from '../components/EmojiPicker';
 import {
   collectMissingDmPreviewIds,
   ForumPostPreviewCard,
@@ -259,12 +260,15 @@ export function MessagesPage({
   const [newRecipientInput, setNewRecipientInput] = useState('');
   const [newRecipientError, setNewRecipientError] = useState<string | null>(null);
   const [draftText, setDraftText] = useState('');
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [settledPreviewIds, setSettledPreviewIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const messagesListRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const emojiWrapRef = useRef<HTMLDivElement | null>(null);
+  const selectionRef = useRef<{ start: number; end: number } | null>(null);
   const topicsByIdRef = useRef(topicsById);
   topicsByIdRef.current = topicsById;
   const repliesByIdRef = useRef(repliesById);
@@ -279,10 +283,34 @@ export function MessagesPage({
       setSelectedPeer(routePeerPubkey);
       setNewDmOpen(false);
       setNewRecipientError(null);
+      setEmojiOpen(false);
     } else if (peerPubkeyParam === undefined) {
       setSelectedPeer(null);
+      setEmojiOpen(false);
     }
   }, [routePeerPubkey, peerPubkeyParam]);
+
+  // Close the DM emoji picker on outside click or Escape
+  useEffect(() => {
+    if (!emojiOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (emojiWrapRef.current && !emojiWrapRef.current.contains(e.target as Node)) {
+        setEmojiOpen(false);
+      }
+    };
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEmojiOpen(false);
+        composerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [emojiOpen]);
 
   // Keep MessagesContext informed of the active conversation & auto-mark read
   useEffect(() => {
@@ -501,6 +529,7 @@ export function MessagesPage({
       setNewDmOpen(false);
       setNewRecipientError(null);
       setSendError(null);
+      setEmojiOpen(false);
       markConversationRead(peerPubkey);
       navigateTo(`/messages/${peerPubkey}`);
     },
@@ -510,6 +539,7 @@ export function MessagesPage({
   const handleBackToList = useCallback(() => {
     setSelectedPeer(null);
     setSendError(null);
+    setEmojiOpen(false);
     navigateTo('/messages');
   }, [navigateTo]);
 
@@ -528,13 +558,48 @@ export function MessagesPage({
     [newRecipientInput, handleSelectPeer],
   );
 
+  const syncSelection = useCallback(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    selectionRef.current = {
+      start: el.selectionStart ?? el.value.length,
+      end: el.selectionEnd ?? el.value.length,
+    };
+  }, []);
+
+  const handleInsertEmoji = useCallback((emoji: string) => {
+    const el = composerRef.current;
+    let nextCursor = 0;
+    setDraftText((prev) => {
+      const start = Math.min(
+        selectionRef.current?.start ?? el?.selectionStart ?? prev.length,
+        prev.length,
+      );
+      const end = Math.min(
+        Math.max(selectionRef.current?.end ?? el?.selectionEnd ?? start, start),
+        prev.length,
+      );
+      nextCursor = start + emoji.length;
+      selectionRef.current = { start: nextCursor, end: nextCursor };
+      return `${prev.slice(0, start)}${emoji}${prev.slice(end)}`;
+    });
+    if (el) {
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(nextCursor, nextCursor);
+      });
+    }
+  }, []);
+
   const handleSend = useCallback(async () => {
     if (!selectedPeer || !draftText.trim() || sending || !nip44Supported) return;
     setSending(true);
     setSendError(null);
+    setEmojiOpen(false);
     try {
       await sendDirectMessage(selectedPeer, draftText.trim());
       setDraftText('');
+      selectionRef.current = { start: 0, end: 0 };
       composerRef.current?.focus();
     } catch (err) {
       setSendError(err instanceof Error ? err.message : 'Failed to send private message.');
@@ -908,17 +973,53 @@ export function MessagesPage({
                         : 'NIP-44 encryption is required to send messages.'
                     }
                     value={draftText}
-                    onChange={(e) => setDraftText(e.target.value)}
+                    onChange={(e) => {
+                      setDraftText(e.target.value);
+                      selectionRef.current = {
+                        start: e.target.selectionStart,
+                        end: e.target.selectionEnd,
+                      };
+                    }}
+                    onSelect={syncSelection}
+                    onKeyUp={syncSelection}
+                    onClick={syncSelection}
                     onKeyDown={handleComposerKeyDown}
                     disabled={sending || !nip44Supported}
                   />
-                  <button
-                    type="submit"
-                    className="btn dm-send-btn"
-                    disabled={sending || !draftText.trim() || !nip44Supported}
-                  >
-                    {sending ? 'ENCRYPTING…' : 'SEND →'}
-                  </button>
+                  <div className="dm-composer-actions" ref={emojiWrapRef}>
+                    <button
+                      type="button"
+                      className={`dm-emoji-btn ${emojiOpen ? 'active' : ''}`}
+                      data-testid="dm-emoji-toggle"
+                      aria-label="Insert emoji"
+                      aria-expanded={emojiOpen}
+                      aria-haspopup="dialog"
+                      title="Insert emoji"
+                      disabled={sending || !nip44Supported}
+                      onClick={() => {
+                        syncSelection();
+                        setEmojiOpen((open) => !open);
+                      }}
+                    >
+                      ☺
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn dm-send-btn"
+                      disabled={sending || !draftText.trim() || !nip44Supported}
+                    >
+                      {sending ? 'ENCRYPTING…' : 'SEND →'}
+                    </button>
+                    {emojiOpen && (
+                      <EmojiPicker
+                        onSelect={handleInsertEmoji}
+                        onClose={() => {
+                          setEmojiOpen(false);
+                          composerRef.current?.focus();
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
                 <div className="dm-composer-hint">
                   <span className="status-dot status-dot-olive" />
