@@ -90,6 +90,63 @@ const TopicTableRow: React.FC<TopicTableRowProps> = ({ item, categoryName, onNav
   );
 };
 
+const TopicMobileCard: React.FC<{
+  item: TopicWithStats;
+  onNavigate: (path: string) => void;
+}> = ({ item, onNavigate }) => {
+  const authorProfile = useProfile(item.topic.pubkey);
+  const authorName = getDisplayName(item.topic.pubkey, authorProfile);
+
+  return (
+    <div
+      className="mobile-row-card"
+      data-testid="category-mobile-card"
+      onClick={() => onNavigate(`/t/${item.topic.id}`)}
+      style={{ cursor: 'pointer' }}
+    >
+      <a
+        href={`/t/${item.topic.id}`}
+        className="topic-title-link"
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onNavigate(`/t/${item.topic.id}`);
+        }}
+      >
+        {item.topic.title}
+      </a>
+      <div className="mobile-card-author" onClick={(e) => e.stopPropagation()}>
+        <ProfileLink
+          pubkey={item.topic.pubkey}
+          onNavigate={onNavigate}
+          className="avatar-link"
+          title={`View ${authorName}'s profile`}
+        >
+          <Avatar pubkey={item.topic.pubkey} profile={authorProfile} size={20} />
+        </ProfileLink>
+        <span className="author-name">
+          <AuthorName
+            pubkey={item.topic.pubkey}
+            profile={authorProfile}
+            onNavigate={onNavigate}
+          />
+        </span>
+      </div>
+      <div className="mobile-row-stats">
+        <span>{formatCount(item.replyCount)} REPLIES</span>
+        <span>·</span>
+        <span>{formatRelativeTime(item.lastActivityAt)}</span>
+        {item.reactionCount > 0 && (
+          <>
+            <span>·</span>
+            <span>♥ {item.reactionCount}</span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 interface CategoryPageProps {
   slug: string;
   onNavigate: (path: string) => void;
@@ -296,37 +353,13 @@ export const CategoryPage: React.FC<CategoryPageProps> = ({
                 </table>
               </div>
 
-              <div className="cat-mobile-list">
+              <div className="cat-mobile-list" data-testid="category-mobile-list">
                 {filteredTopics.map((item) => (
-                  <div
+                  <TopicMobileCard
                     key={item.topic.id}
-                    className="mobile-row-card"
-                    onClick={() => onNavigate(`/t/${item.topic.id}`)}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <a
-                      href={`/t/${item.topic.id}`}
-                      className="topic-title-link"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        onNavigate(`/t/${item.topic.id}`);
-                      }}
-                    >
-                      {item.topic.title}
-                    </a>
-                    <div className="mobile-row-stats">
-                      <span>{formatCount(item.replyCount)} REPLIES</span>
-                      <span>·</span>
-                      <span>{formatRelativeTime(item.lastActivityAt)}</span>
-                      {item.reactionCount > 0 && (
-                        <>
-                          <span>·</span>
-                          <span>♥ {item.reactionCount}</span>
-                        </>
-                      )}
-                    </div>
-                  </div>
+                    item={item}
+                    onNavigate={onNavigate}
+                  />
                 ))}
               </div>
             </>

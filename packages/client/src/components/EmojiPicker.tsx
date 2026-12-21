@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   type CuratedEmojiEntry,
   getEmojiName,
@@ -79,6 +79,7 @@ const CURATED_CATEGORIES: Record<string, readonly CuratedEmojiEntry[]> = {
 const CURATED_TAB_KEYS = Object.keys(CURATED_CATEGORIES);
 const ALL_CURATED_ITEMS: readonly CuratedEmojiEntry[] = Object.values(CURATED_CATEGORIES).flat();
 const QUICK_EMOJI_SET = new Set(CURATED_CATEGORIES.Quick.map((item) => item.emoji));
+const VIEWPORT_EDGE_MARGIN_PX = 12;
 
 interface EmojiPickerProps {
   onSelect: (emoji: string) => void;
@@ -91,8 +92,37 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect, onClose }) =
   const [activeUnicodeGroupIdx, setActiveUnicodeGroupIdx] = useState(0);
   const [query, setQuery] = useState('');
   const [recentEmojis, setRecentEmojis] = useState<string[]>(() => loadRecentEmojis());
+  const popoverRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useLayoutEffect(() => {
+    const clampToViewport = () => {
+      const el = popoverRef.current;
+      if (!el || typeof window === 'undefined') return;
+      el.style.setProperty('--emoji-shift-x', '0px');
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || window.innerWidth <= 0) return;
+
+      let shiftX = 0;
+      const maxRight = window.innerWidth - VIEWPORT_EDGE_MARGIN_PX;
+      if (rect.right > maxRight) {
+        shiftX -= rect.right - maxRight;
+      }
+      if (rect.left + shiftX < VIEWPORT_EDGE_MARGIN_PX) {
+        shiftX += VIEWPORT_EDGE_MARGIN_PX - (rect.left + shiftX);
+      }
+      if (shiftX !== 0) {
+        el.style.setProperty('--emoji-shift-x', `${Math.round(shiftX)}px`);
+      }
+    };
+
+    clampToViewport();
+    window.addEventListener('resize', clampToViewport);
+    return () => {
+      window.removeEventListener('resize', clampToViewport);
+    };
+  }, [catalogOpen]);
 
   const unicodeGroups = useMemo(
     () => (catalogOpen ? getUnicodeEmojiGroups() : null),
@@ -141,6 +171,7 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect, onClose }) =
 
   return (
     <div
+      ref={popoverRef}
       className={`emoji-popover ${catalogOpen ? 'emoji-popover--catalog' : ''}`}
       role="dialog"
       aria-label="Emoji picker"
