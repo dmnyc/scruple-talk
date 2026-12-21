@@ -73,6 +73,7 @@ export const Header: React.FC<HeaderProps> = ({
   const navClick = (e: React.MouseEvent, path: string) => {
     e.preventDefault();
     setMobileOpen(false);
+    setDropdownOpen(false);
     onNavigate(path);
   };
 
@@ -93,6 +94,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const isLoggedIn = Boolean(pubkey);
   const displayName = pubkey ? getDisplayName(pubkey, profile) : '';
+  const hasMenuBadges = isLoggedIn && (totalUnreadDms > 0 || tradeActionCount > 0);
   const isForumsActive =
     currentPath === '/' || currentPath.startsWith('/c/') || currentPath.startsWith('/t/');
   const isTradeActive =
@@ -201,13 +203,17 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 className="profile-pill profile-pill-unpaid"
                 aria-expanded={dropdownOpen}
-                onClick={() => setDropdownOpen((o) => !o)}
+                aria-label={`${displayName} — account not yet whitelisted`}
+                onClick={() => {
+                  setMobileOpen(false);
+                  setDropdownOpen((o) => !o);
+                }}
                 title="Account not yet whitelisted — open menu for admission or sign out"
               >
                 <Avatar pubkey={pubkey} profile={profile} size={22} />
                 <span className="profile-pill-name">{displayName}</span>
                 <span className="status-dot status-dot-rust" />
-                <span className="mono-micro" style={{ color: 'var(--rust)' }}>
+                <span className="mono-micro profile-pill-status-text" style={{ color: 'var(--rust)' }}>
                   UNPAID
                 </span>
               </button>
@@ -286,7 +292,11 @@ export const Header: React.FC<HeaderProps> = ({
                 type="button"
                 className="profile-pill"
                 aria-expanded={dropdownOpen}
-                onClick={() => setDropdownOpen((o) => !o)}
+                aria-label={`${displayName} — account and preferences`}
+                onClick={() => {
+                  setMobileOpen(false);
+                  setDropdownOpen((o) => !o);
+                }}
               >
                 <Avatar pubkey={pubkey} profile={profile} size={22} />
                 <span className="profile-pill-name">{displayName}</span>
@@ -300,7 +310,7 @@ export const Header: React.FC<HeaderProps> = ({
                   }`}
                 />
                 <span
-                  className="mono-micro hide-xs"
+                  className="mono-micro hide-xs hide-md profile-pill-status-text"
                   style={{
                     color: isWhitelistedConnected
                       ? 'var(--olive)'
@@ -418,16 +428,22 @@ export const Header: React.FC<HeaderProps> = ({
             className="menu-toggle"
             aria-expanded={mobileOpen}
             aria-label="Toggle navigation menu"
-            onClick={() => setMobileOpen((o) => !o)}
+            onClick={() => {
+              setDropdownOpen(false);
+              setMobileOpen((o) => !o);
+            }}
           >
-            <span>MENU</span>
+            <span className="menu-toggle-label">MENU</span>
             <span className="menu-icon" aria-hidden="true">
               <span />
               <span />
             </span>
+            {!mobileOpen && hasMenuBadges && (
+              <span className="menu-toggle-dot" aria-hidden="true" />
+            )}
           </button>
 
-          <div className="theme-control">
+          <div className="theme-control prefs-control">
             <button
               type="button"
               className="prefs-toggle-btn"

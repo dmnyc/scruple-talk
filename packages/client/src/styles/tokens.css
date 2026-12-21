@@ -213,3 +213,15 @@
     --header-h: 62px;
   }
 }
+
+@media (max-width: 620px) {
+  :root {
+    --gutter: 0.85rem;
+  }
+}
+
+@media (max-width: 380px) {
+  :root {
+    --gutter: 0.75rem;
+  }
+}
