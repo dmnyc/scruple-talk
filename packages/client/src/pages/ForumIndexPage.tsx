@@ -182,13 +182,14 @@ export const ForumIndexPage: React.FC<ForumIndexPageProps> = ({
         </div>
 
         {/* Mobile Stacked Editorial Cards */}
-        <div className="cat-mobile-list">
+        <div className="cat-mobile-list" data-testid="boards-mobile-list">
           {categorySummaries.map((summary) => {
             const idx = String(summary.category.order).padStart(2, '0');
             return (
               <div
                 key={summary.category.slug}
                 className="mobile-row-card"
+                data-testid="board-mobile-card"
                 style={{ cursor: 'pointer' }}
                 onClick={() => onNavigate(`/c/${summary.category.slug}`)}
               >
@@ -219,13 +220,41 @@ export const ForumIndexPage: React.FC<ForumIndexPageProps> = ({
                       ? '— POSTS'
                       : `${formatCount(summary.topicCount + summary.replyCount)} POSTS`}
                   </span>
-                  {!isLocked && summary.latestActivityAt && (
+                  {!isLocked && !summary.latestTopic && summary.latestActivityAt && (
                     <>
                       <span>·</span>
                       <span>{formatRelativeTime(summary.latestActivityAt)}</span>
                     </>
                   )}
                 </div>
+                {!isLocked &&
+                  summary.latestTopic &&
+                  summary.latestAuthorPubkey &&
+                  summary.latestActivityAt && (
+                    <div
+                      className="mobile-board-latest"
+                      data-testid="board-mobile-latest"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="mono-micro muted">LATEST</span>
+                      <a
+                        href={`/t/${summary.latestTopic.id}`}
+                        className="cat-latest-title mobile-board-latest-title"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onNavigate(`/t/${summary.latestTopic!.id}`);
+                        }}
+                      >
+                        {summary.latestTopic.title}
+                      </a>
+                      <LatestAuthorMini
+                        pubkey={summary.latestAuthorPubkey}
+                        activityAt={summary.latestActivityAt}
+                        onNavigate={onNavigate}
+                      />
+                    </div>
+                  )}
               </div>
             );
           })}

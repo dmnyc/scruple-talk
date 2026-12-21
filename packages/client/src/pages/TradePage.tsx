@@ -233,6 +233,65 @@ const RecentTradeRow: React.FC<{
   );
 };
 
+const RecentTradeMobileCard: React.FC<{
+  record: VerifiedTradeRecord;
+  onNavigate: (path: string) => void;
+}> = ({ record, onNavigate }) => {
+  const profA = useProfile(record.pubkeys[0]);
+  const profB = useProfile(record.pubkeys[1]);
+
+  return (
+    <div className="mobile-row-card" data-testid="recent-trade-mobile-card">
+      <div className="mobile-trade-head">
+        <div className="trade-price-primary">
+          {formatCount(record.satsPerXsl)}{' '}
+          <span className="muted" style={{ fontSize: '0.7rem', fontWeight: 500 }}>
+            sats/<span className="glyph">{SCRUPLE_SYMBOL}</span>
+          </span>
+        </div>
+        {record.chainVerified ? (
+          <span
+            className="badge badge-olive"
+            title={`Chain-verified Scruple L1 settlement (${record.chainConfirmations} conf)`}
+          >
+            <ChainIcon size={11} /> CHAIN-VERIFIED
+          </span>
+        ) : (
+          <span className="badge badge-neutral">✓ MUTUALLY VERIFIED</span>
+        )}
+      </div>
+
+      <div className="mobile-trade-peers">
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+          <Avatar pubkey={record.pubkeys[0]} profile={profA} size={22} />
+          <AuthorName
+            pubkey={record.pubkeys[0]}
+            profile={profA}
+            showCount={false}
+            onNavigate={onNavigate}
+          />
+        </span>
+        <span className="mono-micro muted">⇄</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+          <Avatar pubkey={record.pubkeys[1]} profile={profB} size={22} />
+          <AuthorName
+            pubkey={record.pubkeys[1]}
+            profile={profB}
+            showCount={false}
+            onNavigate={onNavigate}
+          />
+        </span>
+      </div>
+
+      <div className="mobile-row-stats">
+        <time title={formatExactTimestamp(record.completedAt)}>
+          {formatRelativeTime(record.completedAt)}
+        </time>
+      </div>
+    </div>
+  );
+};
+
 export const TradePage: React.FC<TradePageProps> = ({
   initialOrderId,
   initialTradeId,
@@ -895,29 +954,41 @@ export const TradePage: React.FC<TradePageProps> = ({
                 </p>
               </div>
             ) : (
-              <div className="desktop-table-wrap" style={{ display: 'block', overflowX: 'auto' }}>
-                <table className="ledger-table" data-testid="recent-trades-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: '18%' }}>TIMESTAMP</th>
-                      <th style={{ width: '24%' }}>RATE (SATS / {SCRUPLE_SYMBOL})</th>
-                      <th style={{ width: '38%' }}>PARTICIPANTS</th>
-                      <th className="num" style={{ width: '20%' }}>
-                        VERIFICATION
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {verifiedTradesTape.map((record) => (
-                      <RecentTradeRow
-                        key={record.tradeId}
-                        record={record}
-                        onNavigate={onNavigate}
-                      />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <>
+                <div className="desktop-table-wrap">
+                  <table className="ledger-table" data-testid="recent-trades-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: '18%' }}>TIMESTAMP</th>
+                        <th style={{ width: '24%' }}>RATE (SATS / {SCRUPLE_SYMBOL})</th>
+                        <th style={{ width: '38%' }}>PARTICIPANTS</th>
+                        <th className="num" style={{ width: '20%' }}>
+                          VERIFICATION
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {verifiedTradesTape.map((record) => (
+                        <RecentTradeRow
+                          key={record.tradeId}
+                          record={record}
+                          onNavigate={onNavigate}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="cat-mobile-list" data-testid="recent-trades-mobile-list">
+                  {verifiedTradesTape.map((record) => (
+                    <RecentTradeMobileCard
+                      key={record.tradeId}
+                      record={record}
+                      onNavigate={onNavigate}
+                    />
+                  ))}
+                </div>
+              </>
             )}
           </div>
         )}

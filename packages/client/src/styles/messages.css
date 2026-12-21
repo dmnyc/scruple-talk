@@ -766,17 +766,38 @@
     padding-inline: 0.9rem;
   }
 
+  .dm-new-input-row .input {
+    font-size: 16px;
+  }
+
+  .dm-composer-textarea {
+    font-size: max(16px, calc(0.95rem * var(--reading-scale, 1)));
+  }
+
   .dm-composer-kbd {
     display: none;
   }
 
   .dm-emoji-anchor .emoji-popover {
-    right: -4.5rem;
-    max-width: calc(100vw - 2rem);
+    right: 0;
+    max-width: calc(100vw - 1.5rem);
   }
 
   .dm-emoji-anchor .emoji-grid--dense {
     max-height: 195px;
+  }
+}
+
+@media (max-width: 640px) {
+  .dm-emoji-anchor .emoji-popover {
+    position: fixed;
+    left: 0.75rem;
+    right: 0.75rem;
+    bottom: max(0.75rem, env(safe-area-inset-bottom, 0px));
+    top: auto;
+    width: auto;
+    max-width: calc(100vw - 1.5rem);
+    transform: none;
   }
 }
 

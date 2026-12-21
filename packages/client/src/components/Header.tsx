@@ -105,6 +105,7 @@ export const Header: React.FC<HeaderProps> = ({
     currentPath === '/messages' || currentPath.startsWith('/messages/');
 
   return (
+    <>
     <header className="site-header">
       <div className="container header-inner">
         <a
@@ -462,7 +463,7 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       {mobileOpen && (
-        <div className="mobile-drawer">
+        <div className="mobile-drawer" data-testid="mobile-drawer">
           <div className="mobile-nav-list">
             <a href="/" className="mobile-nav-link" onClick={(e) => navClick(e, '/')}>
               <span className="idx">01</span>
@@ -545,5 +546,14 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       )}
     </header>
+    {mobileOpen && (
+      <div
+        className="mobile-drawer-backdrop"
+        data-testid="mobile-drawer-backdrop"
+        aria-hidden="true"
+        onClick={() => setMobileOpen(false)}
+      />
+    )}
+    </>
   );
 };

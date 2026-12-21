@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ContentRenderer } from './ContentRenderer';
 import { EmojiPicker } from './EmojiPicker';
 import { MediaUploader, type MediaUploaderHandle } from './MediaUploader';
@@ -36,6 +36,25 @@ export const PostComposer: React.FC<PostComposerProps> = ({
   const [mediaUploading, setMediaUploading] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const uploaderRef = useRef<MediaUploaderHandle | null>(null);
+  const emojiWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!emojiOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (emojiWrapRef.current && !emojiWrapRef.current.contains(e.target as Node)) {
+        setEmojiOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEmojiOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [emojiOpen]);
 
   const insertAround = (before: string, after: string, fallback: string) => {
     const el = textareaRef.current;
@@ -133,22 +152,25 @@ export const PostComposer: React.FC<PostComposerProps> = ({
           >
             IMG
           </button>
-          <button
-            type="button"
-            className="composer-tool-btn"
-            title="Insert emoji"
-            onClick={() => setEmojiOpen((o) => !o)}
-          >
-            ☺
-          </button>
-          {emojiOpen && (
-            <div style={{ position: 'absolute', right: 0, bottom: '100%' }}>
-              <EmojiPicker
-                onSelect={(emoji) => insertAround(emoji, '', '')}
-                onClose={() => setEmojiOpen(false)}
-              />
-            </div>
-          )}
+          <div ref={emojiWrapRef} style={{ position: 'relative', display: 'inline-flex' }}>
+            <button
+              type="button"
+              className="composer-tool-btn"
+              title="Insert emoji"
+              aria-expanded={emojiOpen}
+              onClick={() => setEmojiOpen((o) => !o)}
+            >
+              ☺
+            </button>
+            {emojiOpen && (
+              <div style={{ position: 'absolute', right: 0, bottom: '100%' }}>
+                <EmojiPicker
+                  onSelect={(emoji) => insertAround(emoji, '', '')}
+                  onClose={() => setEmojiOpen(false)}
+                />
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

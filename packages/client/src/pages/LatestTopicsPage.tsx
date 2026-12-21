@@ -78,6 +78,81 @@ const LatestRow: React.FC<{
   );
 };
 
+const LatestMobileCard: React.FC<{
+  item: TopicWithStats;
+  categoryName: string;
+  onNavigate: (path: string) => void;
+}> = ({ item, categoryName, onNavigate }) => {
+  const authorProfile = useProfile(item.topic.pubkey);
+  const lastProfile = useProfile(item.lastAuthorPubkey);
+  const authorName = getDisplayName(item.topic.pubkey, authorProfile);
+  const lastAuthorName = getDisplayName(item.lastAuthorPubkey, lastProfile);
+
+  return (
+    <div
+      className="mobile-row-card"
+      data-testid="latest-mobile-card"
+      style={{ cursor: 'pointer' }}
+      onClick={() => onNavigate(`/t/${item.topic.id}`)}
+    >
+      <div className="mobile-card-head">
+        <a
+          href={`/t/${item.topic.id}`}
+          className="topic-title-link"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onNavigate(`/t/${item.topic.id}`);
+          }}
+        >
+          {item.topic.title}
+        </a>
+        <span className="badge badge-neutral">{categoryName}</span>
+      </div>
+
+      <div className="mobile-card-author" onClick={(e) => e.stopPropagation()}>
+        <ProfileLink
+          pubkey={item.topic.pubkey}
+          onNavigate={onNavigate}
+          className="avatar-link"
+          title={`View ${authorName}'s profile`}
+        >
+          <Avatar pubkey={item.topic.pubkey} profile={authorProfile} size={20} />
+        </ProfileLink>
+        <span className="author-name">
+          <AuthorName
+            pubkey={item.topic.pubkey}
+            profile={authorProfile}
+            onNavigate={onNavigate}
+          />
+        </span>
+      </div>
+
+      <div className="mobile-row-stats">
+        <span>{formatCount(item.replyCount)} REPLIES</span>
+        <span>·</span>
+        <span>{formatRelativeTime(item.lastActivityAt)}</span>
+        {item.lastAuthorPubkey !== item.topic.pubkey && (
+          <>
+            <span>·</span>
+            <span onClick={(e) => e.stopPropagation()}>
+              LAST{' '}
+              <ProfileLink
+                pubkey={item.lastAuthorPubkey}
+                onNavigate={onNavigate}
+                className="author-link"
+                title={`View ${lastAuthorName}'s profile`}
+              >
+                {lastAuthorName}
+              </ProfileLink>
+            </span>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 export const LatestTopicsPage: React.FC<LatestTopicsPageProps> = ({
   onNavigate,
   onOpenAuth,
@@ -161,32 +236,45 @@ export const LatestTopicsPage: React.FC<LatestTopicsPageProps> = ({
               </button>
             </div>
           ) : (
-            <div className="desktop-table-wrap" style={{ display: 'block', overflowX: 'auto' }}>
-              <table className="ledger-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: '52%' }}>TOPIC</th>
-                    <th style={{ width: '20%' }}>AUTHOR</th>
-                    <th className="num" style={{ width: '10%' }}>
-                      REPLIES
-                    </th>
-                    <th className="num" style={{ width: '18%' }}>
-                      ACTIVITY
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {items.map((item) => (
-                    <LatestRow
-                      key={item.topic.id}
-                      item={item}
-                      categoryName={catNameBySlug.get(item.topic.categorySlug) ?? item.topic.categorySlug}
-                      onNavigate={onNavigate}
-                    />
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <>
+              <div className="desktop-table-wrap">
+                <table className="ledger-table">
+                  <thead>
+                    <tr>
+                      <th style={{ width: '52%' }}>TOPIC</th>
+                      <th style={{ width: '20%' }}>AUTHOR</th>
+                      <th className="num" style={{ width: '10%' }}>
+                        REPLIES
+                      </th>
+                      <th className="num" style={{ width: '18%' }}>
+                        ACTIVITY
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((item) => (
+                      <LatestRow
+                        key={item.topic.id}
+                        item={item}
+                        categoryName={catNameBySlug.get(item.topic.categorySlug) ?? item.topic.categorySlug}
+                        onNavigate={onNavigate}
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="cat-mobile-list" data-testid="latest-mobile-list">
+                {items.map((item) => (
+                  <LatestMobileCard
+                    key={item.topic.id}
+                    item={item}
+                    categoryName={catNameBySlug.get(item.topic.categorySlug) ?? item.topic.categorySlug}
+                    onNavigate={onNavigate}
+                  />
+                ))}
+              </div>
+            </>
           )}
         </div>
       )}
