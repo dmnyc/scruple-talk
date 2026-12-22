@@ -1045,9 +1045,404 @@
 }
 
 /* ============================================================
+   Market Charts (Price History & Orderbook Depth)
+   ============================================================ */
+.trade-chart-panel {
+  border: 1px solid var(--line-strong);
+  background: var(--paper-hi);
+  box-shadow: var(--shadow-card);
+  margin-bottom: 1.5rem;
+}
+
+.trade-chart-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.trade-chart-layout-tabs {
+  flex-shrink: 0;
+}
+
+.trade-chart-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+  padding: 0.45rem 0.85rem;
+}
+
+.trade-chart-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  flex-wrap: wrap;
+}
+
+.trade-chart-grid {
+  display: grid;
+}
+
+.trade-chart-grid.is-split {
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+}
+
+.trade-chart-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.trade-chart-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--paper-hi);
+}
+
+.trade-chart-grid.is-split .trade-chart-pane:first-child {
+  border-right: 1px solid var(--line);
+}
+
+.trade-chart-pane-head {
+  padding: 0.75rem 0.95rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-tint);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.trade-chart-pane-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.trade-chart-pane-title {
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.trade-chart-privacy-tag {
+  font-family: var(--mono);
+  font-size: 0.54rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding: 0.1rem 0.42rem;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.trade-chart-privacy-tag.active-filter {
+  border-color: var(--rust-line);
+  background: var(--rust-soft);
+  color: var(--rust-deep);
+}
+
+.trade-chart-readout {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  flex-wrap: wrap;
+  min-height: 1.35rem;
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  line-height: 1.35;
+  color: var(--ink-2);
+  font-feature-settings: 'tnum' 1;
+}
+
+.trade-chart-stat-primary {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.trade-chart-stat-sep {
+  color: var(--line-strong);
+}
+
+.trade-chart-delta {
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.trade-chart-delta.up {
+  color: var(--olive);
+}
+
+.trade-chart-delta.down {
+  color: var(--rust);
+}
+
+.trade-chart-delta.flat {
+  color: var(--muted);
+}
+
+.trade-chart-side-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.06rem 0.36rem;
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1px solid transparent;
+}
+
+.trade-chart-side-pill.bid {
+  background: var(--olive-soft);
+  border-color: var(--olive-line);
+  color: var(--olive);
+}
+
+.trade-chart-side-pill.ask {
+  background: var(--rust-badge);
+  border-color: var(--rust-line);
+  color: var(--rust-deep);
+}
+
+.trade-chart-canvas-wrap {
+  position: relative;
+  padding: 0.45rem 0.6rem 0.2rem;
+  min-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--paper-hi);
+}
+
+.trade-chart-grid.is-single .trade-chart-canvas-wrap {
+  min-height: 270px;
+}
+
+.trade-chart-svg {
+  width: 100%;
+  height: auto;
+  max-height: 310px;
+  display: block;
+  user-select: none;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+
+.trade-chart-grid.is-single .trade-chart-svg {
+  max-height: 360px;
+}
+
+.chart-grid-line {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+.chart-sub-divider {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.chart-axis-text {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-feature-settings: 'tnum' 1;
+}
+
+.chart-axis-micro {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.chart-count-bar {
+  fill: var(--muted);
+  opacity: 0.28;
+  transition: opacity 0.1s ease;
+}
+
+.chart-count-bar.active {
+  fill: var(--ink);
+  opacity: 0.55;
+}
+
+.chart-ref-line {
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  opacity: 0.8;
+}
+
+.chart-ref-line.bid {
+  stroke: var(--olive);
+}
+
+.chart-ref-line.ask {
+  stroke: var(--rust);
+}
+
+.chart-ref-label {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.chart-ref-label.bid {
+  fill: var(--olive);
+}
+
+.chart-ref-label.ask {
+  fill: var(--rust);
+}
+
+.chart-candle.up .chart-candle-wick,
+.chart-candle.up .chart-candle-body {
+  stroke: var(--olive);
+  fill: var(--olive);
+}
+
+.chart-candle.down .chart-candle-wick,
+.chart-candle.down .chart-candle-body {
+  stroke: var(--rust);
+  fill: var(--rust);
+}
+
+.chart-candle-wick {
+  stroke-width: 1.4;
+}
+
+.chart-candle.active .chart-candle-body {
+  stroke: var(--ink);
+  stroke-width: 1.2;
+}
+
+.chart-mid-marker line {
+  stroke: var(--line-strong);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart-crosshair line {
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.55;
+}
+
+.trade-chart-empty {
+  width: 100%;
+  padding: 2rem 1.25rem;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+}
+
+.trade-chart-empty-title {
+  font-family: var(--display);
+  font-size: 1.25rem;
+  color: var(--ink);
+}
+
+.trade-chart-empty-sub {
+  max-width: 38ch;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--muted);
+  margin: 0;
+}
+
+.trade-chart-foot {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.48rem 0.95rem;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+  font-family: var(--mono);
+  font-size: 0.56rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-feature-settings: 'tnum' 1;
+}
+
+.trade-chart-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+}
+
+.trade-chart-legend-item.bid {
+  color: var(--olive);
+}
+
+.trade-chart-legend-item.ask {
+  color: var(--rust-deep);
+}
+
+.trade-chart-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  border: 1.5px solid var(--ink-2);
+}
+
+.trade-chart-dot.filled {
+  background: var(--ink-2);
+}
+
+.trade-chart-dot.hollow {
+  background: var(--paper-hi);
+}
+
+.trade-chart-swatch {
+  width: 10px;
+  height: 7px;
+  display: inline-block;
+  border: 1px solid transparent;
+}
+
+.trade-chart-swatch.bid {
+  background: var(--olive-soft);
+  border-color: var(--olive);
+}
+
+.trade-chart-swatch.ask {
+  background: var(--rust-badge);
+  border-color: var(--rust);
+}
+
+/* ============================================================
    Responsive Breakpoints
    ============================================================ */
 @media (max-width: 960px) {
+  .trade-chart-grid.is-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .trade-chart-grid.is-split .trade-chart-pane:first-child {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
   .trade-ledger-strip {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -1072,6 +1467,31 @@
 }
 
 @media (max-width: 760px) {
+  .trade-chart-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .trade-chart-layout-tabs {
+    width: 100%;
+    border-bottom: 1px solid var(--line);
+  }
+  .trade-chart-controls {
+    justify-content: flex-start;
+    padding: 0.55rem 0.75rem;
+    gap: 0.45rem;
+  }
+  .trade-chart-pane-head {
+    padding: 0.65rem 0.75rem 0.55rem;
+  }
+  .trade-chart-canvas-wrap {
+    padding: 0.35rem 0.35rem 0.15rem;
+    min-height: 190px;
+  }
+  .trade-chart-foot {
+    padding: 0.45rem 0.75rem;
+    gap: 0.55rem;
+  }
   .trade-ledger-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
