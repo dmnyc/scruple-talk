@@ -441,7 +441,7 @@
    Page Sections & Breadcrumbs
    ============================================================ */
 .page-section {
-  padding: clamp(1.6rem, 3vw, 2.6rem) 0 clamp(2.6rem, 5vw, 4rem);
+  padding-block: clamp(1.6rem, 3vw, 2.6rem) clamp(2.6rem, 5vw, 4rem);
 }
 
 .page-section-index {
