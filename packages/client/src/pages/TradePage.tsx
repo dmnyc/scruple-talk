@@ -19,6 +19,7 @@ import {
   formatRailLabel,
   TradeOrderModal,
 } from '../components/TradeOrderModal';
+import { TradeMarketChart } from '../components/TradeMarketChart';
 import { TradeWorkbenchModal } from '../components/TradeWorkbenchModal';
 import { formatCount, formatExactTimestamp, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
@@ -402,6 +403,22 @@ export const TradePage: React.FC<TradePageProps> = ({
     [myOrders],
   );
 
+  const depthOrders = useMemo(() => {
+    if (btcRailFilter === 'all' && xslRailFilter === 'all') return openOrders;
+    return openOrders.filter((o) => {
+      if (btcRailFilter !== 'all' && !o.btcRails.includes(btcRailFilter)) return false;
+      if (xslRailFilter !== 'all' && !o.xslRails.includes(xslRailFilter)) return false;
+      return true;
+    });
+  }, [openOrders, btcRailFilter, xslRailFilter]);
+
+  const activeRailFilterLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (btcRailFilter !== 'all') parts.push(formatRailLabel(btcRailFilter));
+    if (xslRailFilter !== 'all') parts.push(formatRailLabel(xslRailFilter));
+    return parts.length > 0 ? parts.join(' + ') : null;
+  }, [btcRailFilter, xslRailFilter]);
+
   if (!isWhitelistedConnected) {
     return (
       <div className="container page-section">
@@ -526,6 +543,14 @@ export const TradePage: React.FC<TradePageProps> = ({
           <div className="trade-ledger-sub">MUTUAL RECEIPTS</div>
         </div>
       </section>
+
+      {/* Price History & Orderbook Depth Charts */}
+      <TradeMarketChart
+        openOrders={depthOrders}
+        verifiedTrades={verifiedTradesTape}
+        marketSummary={marketSummary}
+        activeRailFilterLabel={activeRailFilterLabel}
+      />
 
       {/* Main Tabbed Panel */}
       <div className="panel-elevated">
