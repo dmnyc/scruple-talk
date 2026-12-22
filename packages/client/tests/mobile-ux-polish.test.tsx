@@ -500,4 +500,22 @@ describe('Mobile UX polish optimizations', () => {
       act(() => root.unmount());
     }
   });
+
+  it('preserves .container horizontal --gutter padding when paired with .page-section', () => {
+    const stylesDir = path.resolve(__dirname, '../src/styles');
+    const tokensCss = fs.readFileSync(path.join(stylesDir, 'tokens.css'), 'utf8');
+    const globalCss = fs.readFileSync(path.join(stylesDir, 'global.css'), 'utf8');
+    const forumCss = fs.readFileSync(path.join(stylesDir, 'forum.css'), 'utf8');
+
+    expect(globalCss).toMatch(/\.container\s*\{[^}]*padding-inline:\s*var\(--gutter\);/);
+    expect(tokensCss).toMatch(/--gutter:\s*clamp\([^;]+\);/);
+    expect(tokensCss).toMatch(/@media\s*\(max-width:\s*620px\)\s*\{[\s\S]*--gutter:\s*0\.85rem;/);
+
+    const pageSectionMatch = forumCss.match(/\.page-section\s*\{([^}]*)\}/);
+    expect(pageSectionMatch).not.toBeNull();
+    const pageSectionBody = pageSectionMatch![1];
+    expect(pageSectionBody).toMatch(/padding-block:/);
+    expect(pageSectionBody).not.toMatch(/(?:^|[\s;])padding\s*:/);
+    expect(pageSectionBody).not.toMatch(/padding-(?:inline|left|right)\s*:/);
+  });
 });
